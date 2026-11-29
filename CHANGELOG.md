@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updated transitive frontend dependencies to resolve all `npm audit` findings, including brace-expansion, js-yaml, source-map-js, Zod, and the typescript-eslint packages.
+
 ## 1.28.0 - 2026-11-27
 
 - Added an opt-in, read-only MikroTik RouterOS 7.1+ HTTPS REST integration under Network controllers, with connection testing, manual/scheduled sync, DHCP and bridge/interface/VLAN observations, and Wi-Fi registration support. Only reachable ARP or active Wi-Fi associations supply positive presence; passive leases and bridge learning do not create devices or change scanner presence, and conflicting client evidence is skipped.
