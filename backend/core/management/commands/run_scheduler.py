@@ -4,10 +4,11 @@ import threading
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import close_old_connections
+from django.db import OperationalError, close_old_connections
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from core.database_writes import sqlite_busy
 from core.maintenance import cleanup_all_activity
 from core.models import AppSettings, ScanRun
 from core.notifications import retry_failed_notifications
@@ -48,6 +49,18 @@ def load_scan_schedule(ip_range_override=None, interval_override=None):
     return list(scan_ranges), interval
 
 
+def save_scheduler_state(write, *args):
+    """Run a scheduler status write; a busy database must not stop the scheduler."""
+    try:
+        write(*args)
+    except OperationalError as exc:
+        if not sqlite_busy(exc):
+            raise
+        LOGGER.warning("Database busy; scheduler status was not saved")
+        return False
+    return True
+
+
 def wait_for_next_scheduled_scan(
     stop_event,
     schedule_anchor,
@@ -60,8 +73,9 @@ def wait_for_next_scheduled_scan(
         try:
             _, interval = load_scan_schedule(ip_range_override, interval_override)
             target = schedule_anchor + timedelta(minutes=interval)
-            if target != next_scan_at:
-                set_next_scheduled_scan(target)
+            if target != next_scan_at and save_scheduler_state(
+                set_next_scheduled_scan, target
+            ):
                 next_scan_at = target
         finally:
             close_old_connections()
@@ -489,7 +503,7 @@ class Command(BaseCommand):
         signal.signal(signal.SIGTERM, stop_scheduler)
         signal.signal(signal.SIGINT, stop_scheduler)
 
-        start_scheduler_runtime()
+        save_scheduler_state(start_scheduler_runtime)
         heartbeat_thread = threading.Thread(
             target=scheduler_heartbeat_loop,
             daemon=True,
@@ -503,7 +517,7 @@ class Command(BaseCommand):
 
         schedule_anchor = timezone.now()
         if options["run_now"]:
-            set_next_scheduled_scan(None)
+            save_scheduler_state(set_next_scheduled_scan, None)
             run_scheduled_scan()
             schedule_anchor = timezone.now()
 
@@ -598,7 +612,7 @@ class Command(BaseCommand):
                 )
                 if not should_scan:
                     break
-                set_next_scheduled_scan(None)
+                save_scheduler_state(set_next_scheduled_scan, None)
                 run_scheduled_scan()
                 schedule_anchor = timezone.now()
         finally:
@@ -608,6 +622,6 @@ class Command(BaseCommand):
             )
             close_old_connections()
             try:
-                stop_scheduler_runtime()
+                save_scheduler_state(stop_scheduler_runtime)
             finally:
                 close_old_connections()

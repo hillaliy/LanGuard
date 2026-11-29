@@ -7,52 +7,37 @@ from .datetime_utils import utc_isoformat
 from .models import SchedulerRuntimeState
 
 
-def start_scheduler_runtime(now=None):
-    timestamp = now or timezone.now()
-    state, _ = SchedulerRuntimeState.objects.update_or_create(
+def _save_scheduler_runtime(timestamp, **fields):
+    # Write before reading. SQLite rejects a transaction that upgrades from a
+    # stale read to a write immediately, without waiting for the busy timeout,
+    # which update_or_create() hits when another connection commits in between.
+    values = {"heartbeat_at": timestamp, "stopped_at": None, **fields}
+    state = SchedulerRuntimeState.objects.filter(singleton_key=1)
+    if state.update(updated_at=timestamp, **values):
+        return
+    _, created = SchedulerRuntimeState.objects.get_or_create(
         singleton_key=1,
-        defaults={
-            "heartbeat_at": timestamp,
-            "next_scan_at": None,
-            "stopped_at": None,
-        },
+        defaults=values,
     )
-    return state
+    if not created:
+        state.update(updated_at=timestamp, **values)
+
+
+def start_scheduler_runtime(now=None):
+    _save_scheduler_runtime(now or timezone.now(), next_scan_at=None)
 
 
 def touch_scheduler_runtime(now=None):
-    timestamp = now or timezone.now()
-    updated = SchedulerRuntimeState.objects.filter(singleton_key=1).update(
-        heartbeat_at=timestamp,
-        stopped_at=None,
-        updated_at=timestamp,
-    )
-    if not updated:
-        start_scheduler_runtime(timestamp)
+    _save_scheduler_runtime(now or timezone.now())
 
 
 def set_next_scheduled_scan(next_scan_at, now=None):
-    timestamp = now or timezone.now()
-    SchedulerRuntimeState.objects.update_or_create(
-        singleton_key=1,
-        defaults={
-            "heartbeat_at": timestamp,
-            "next_scan_at": next_scan_at,
-            "stopped_at": None,
-        },
-    )
+    _save_scheduler_runtime(now or timezone.now(), next_scan_at=next_scan_at)
 
 
 def stop_scheduler_runtime(now=None):
     timestamp = now or timezone.now()
-    SchedulerRuntimeState.objects.update_or_create(
-        singleton_key=1,
-        defaults={
-            "heartbeat_at": timestamp,
-            "next_scan_at": None,
-            "stopped_at": timestamp,
-        },
-    )
+    _save_scheduler_runtime(timestamp, next_scan_at=None, stopped_at=timestamp)
 
 
 def scheduler_runtime_payload(*, scheduled_scan_running=False, now=None):
