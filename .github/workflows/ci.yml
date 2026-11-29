@@ -74,6 +74,10 @@ jobs:
       - name: Test changelog tooling
         run: node --test scripts/changelog.test.mjs
 
+      - name: Run tests
+        working-directory: frontend
+        run: npm test
+
       - name: Build
         working-directory: frontend
         run: npm run build

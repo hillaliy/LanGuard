@@ -43,7 +43,7 @@ Run the relevant checks before opening a pull request:
 .venv/bin/python backend/manage.py test core
 node --test scripts/changelog.test.mjs
 node scripts/changelog.mjs --check
-cd frontend && npm run lint && npm run build
+cd frontend && npm test && npm run lint && npm run build
 ```
 
 Run the macOS tests when changing the native app:
