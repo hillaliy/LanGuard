@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed the scheduler exiting with `database is locked` while saving its status. Status updates now write without a preceding read, and a busy database is logged without stopping scheduled scans (#327).
 - Updated transitive frontend dependencies to resolve all `npm audit` findings, including brace-expansion, js-yaml, source-map-js, Zod, and the typescript-eslint packages.
 
 ## 1.28.0 - 2026-11-27
