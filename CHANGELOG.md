@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Fixed notification quiet hours being applied in UTC instead of the selected timezone, and retried notifications being sent during quiet hours. Timestamps are now always stored in UTC; `TIME_ZONE` only sets the initial display timezone, so older records created with a non-UTC `TIME_ZONE` may show an offset.
+- Fixed inventory imports replacing saved device details with defaults for fields missing from the file, deleting switched-off Known devices that share an IP address, and failing entirely when a merged device shared an imported address.
+- Added password strength rules for new passwords, sign-in rate limiting, and session revocation after a password change.
+- Replaced the example `SECRET_KEY` from the sample Compose file with a generated private key when it is left unchanged.
+- Restricted SSDP description requests to the replying device without following redirects, and return a validation error instead of a server error for non-numeric device IDs.
+- Kept scheduler workers running when settings cannot be read, and released the database write lock while DNS, DHCP, and router integrations wait for the network and while notifications are sent.
+- Updated CI to test with the same Python version as the published backend image.
+- Fixed network scans blocking other database writes for their whole duration, which made controller and OpenWrt syncs fail while a scan was running. Discovery, hostname lookups, and port and ping checks now run outside the write lock, newer observations from other sources are kept, and a busy database no longer skips the remaining controllers.
 - Fixed the scheduler exiting with `database is locked` while saving its status. Status updates now write without a preceding read, and a busy database is logged without stopping scheduled scans (#327).
 - Updated transitive frontend dependencies to resolve all `npm audit` findings, including brace-expansion, js-yaml, source-map-js, Zod, and the typescript-eslint packages.
 

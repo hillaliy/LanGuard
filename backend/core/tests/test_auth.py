@@ -14,8 +14,8 @@ class AuthApiTests(TestCase):
             "/api/v1/register/",
             {
                 "username": "admin",
-                "password": "password",
-                "password_confirm": "password",
+                "password": "correct-horse-battery",
+                "password_confirm": "correct-horse-battery",
             },
             format="json",
         )

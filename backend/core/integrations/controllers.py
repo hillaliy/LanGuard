@@ -1,5 +1,6 @@
 """Built-in providers and shared controller synchronization."""
 
+import logging
 from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Protocol
@@ -27,6 +28,7 @@ class InventoryProvider(Protocol):
 PROVIDERS = {ControllerConnection.Provider.UNIFI: UniFiProvider, ControllerConnection.Provider.OMADA: OmadaProvider,
              ControllerConnection.Provider.ROUTEROS: RouterOSProvider}
 SYNC_LEASE = timedelta(minutes=2)
+LOGGER = logging.getLogger(__name__)
 
 
 class ControllerBusy(ControllerError):
@@ -167,14 +169,17 @@ def sync_connection(provider, *, manual=False):
     except ControllerError as exc:
         _release_sync(active, last_error=str(exc))
         raise
+    except DatabaseWriteBusy:
+        _release_sync(active, timeout=10, last_error="The database was busy. Observations were not saved.")
+        raise
     except Exception:
         _release_sync(active, last_error="Could not save controller observations.")
         raise
 
 
-def _release_sync(active, **fields):
+def _release_sync(active, *, timeout=2, **fields):
     try:
-        with serialized_database_write(timeout=2):
+        with serialized_database_write(timeout=timeout):
             active.update(lock_until=None, **fields)
     except DatabaseWriteBusy:
         # Another process holds the write lock. The short lease will expire.
@@ -190,3 +195,6 @@ def sync_due_connections():
         except ControllerError:
             # The connection records a sanitized result; never log upstream exceptions.
             continue
+        except DatabaseWriteBusy:
+            # One busy controller must not skip the others.
+            LOGGER.warning("Database busy; %s controller sync was not completed", provider)

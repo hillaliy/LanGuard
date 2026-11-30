@@ -1,3 +1,4 @@
+from ..database_writes import after_database_write
 from ..device_merging import primary_device
 from ..models import Device, NetworkEvent
 from ..notifications import notify_event
@@ -53,5 +54,12 @@ def create_event(event_type, device, message, scan_run=None, device_port=None, m
         }
         event.save(update_fields=["notified", "metadata"])
     else:
-        notify_event(event)
+        # Sending can take seconds, so it waits until other writers are unblocked.
+        after_database_write(lambda: _notify_if_saved(event))
     return event
+
+
+def _notify_if_saved(event):
+    # A rolled back transaction leaves no event to report.
+    if NetworkEvent.objects.filter(pk=event.pk).exists():
+        notify_event(event)

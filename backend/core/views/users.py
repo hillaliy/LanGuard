@@ -13,8 +13,9 @@ from rest_framework.views import APIView
 
 from ..access_control import ACCESS_FIELDS, user_capabilities
 from ..api import parse_int_param
+from ..login_throttle import login_blocked
 from ..serializers.users import UserManagementSerializer, UserSerializer
-from ..user_messages import success_response
+from ..user_messages import error_response, success_response
 
 LOGGER = logging.getLogger(__name__)
 
@@ -107,6 +108,13 @@ class UserLoginView(APIView):
     def post(self, request, *args, **kwargs):
         username = request.data.get("username")
         password = request.data.get("password")
+
+        if username is not None and login_blocked(request, username):
+            return error_response(
+                "Too many sign-in attempts",
+                "Wait a few minutes before trying to sign in again.",
+                response_status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
 
         user = authenticate(request, username=username, password=password)
 
@@ -216,10 +224,15 @@ def users(request):
                     {"error": "Cannot remove the last active admin user."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+        password_changed = bool(serializer.validated_data.get("password"))
         user = serializer.save()
         LOGGER.info("User updated - %s", user.username)
+        user_data = dict(UserManagementSerializer(user).data)
+        if password_changed and user.pk == request.user.pk and user.is_active:
+            # The old token was revoked; keep this session signed in with a new one.
+            user_data["token"] = Token.objects.get_or_create(user=user)[0].key
         return success_response(
-            UserManagementSerializer(user).data,
+            user_data,
             "User saved",
             f"{user.username} was updated.",
         )

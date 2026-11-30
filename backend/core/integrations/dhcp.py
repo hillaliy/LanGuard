@@ -12,7 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock, serialized_database_write
 from ..datetime_utils import utc_isoformat
 from ..models import AppSettings
 from ..scanning.identity import validated_hostname
@@ -213,28 +213,32 @@ def inspect_lease_source(filename, source_format):
 
 
 def sync_dhcp(config=None):
-    # Share the cross-process SQLite lock with scans and controller integrations.
-    with serialized_database_write():
-        config = config or AppSettings.load()
-        if not config.dhcp_enabled:
-            return {"status": "disabled"}
-        try:
-            source = (config.dhcp_lease_file, config.dhcp_format, config.dhcp_create_devices)
-            leases, summary, observed_at = inspect_lease_source(config.dhcp_lease_file, config.dhcp_format)
-            with transaction.atomic():
-                config.refresh_from_db()
-                if not config.dhcp_enabled:
-                    return {"status": "disabled"}
-                if source != (config.dhcp_lease_file, config.dhcp_format, config.dhcp_create_devices):
-                    raise DhcpError("DHCP settings changed during sync. Try again.")
-                summary.update(apply_client_observations(leases, observed_at, config.dhcp_create_devices))
-                summary.update({"status": "ok", "observed_at": utc_isoformat(observed_at)})
-                config.dhcp_last_sync_at = timezone.now()
-                config.dhcp_last_sync_summary = summary
-                config.dhcp_last_error = ""
-                config.save(update_fields=["dhcp_last_sync_at", "dhcp_last_sync_summary", "dhcp_last_error", "updated_at"])
-            return summary
-        except DhcpError as exc:
-            config.dhcp_last_error = str(exc)
+    with integration_sync_lock("dhcp"):
+        return _sync_dhcp(config)
+
+
+def _sync_dhcp(config=None):
+    config = config or AppSettings.load()
+    if not config.dhcp_enabled:
+        return {"status": "disabled"}
+    try:
+        source = (config.dhcp_lease_file, config.dhcp_format, config.dhcp_create_devices)
+        leases, summary, observed_at = inspect_lease_source(config.dhcp_lease_file, config.dhcp_format)
+        with serialized_database_write(), transaction.atomic():
+            config.refresh_from_db()
+            if not config.dhcp_enabled:
+                return {"status": "disabled"}
+            if source != (config.dhcp_lease_file, config.dhcp_format, config.dhcp_create_devices):
+                raise DhcpError("DHCP settings changed during sync. Try again.")
+            summary.update(apply_client_observations(leases, observed_at, config.dhcp_create_devices))
+            summary.update({"status": "ok", "observed_at": utc_isoformat(observed_at)})
+            config.dhcp_last_sync_at = timezone.now()
+            config.dhcp_last_sync_summary = summary
+            config.dhcp_last_error = ""
+            config.save(update_fields=["dhcp_last_sync_at", "dhcp_last_sync_summary", "dhcp_last_error", "updated_at"])
+        return summary
+    except DhcpError as exc:
+        config.dhcp_last_error = str(exc)
+        with serialized_database_write():
             config.save(update_fields=["dhcp_last_error", "updated_at"])
-            raise
+        raise

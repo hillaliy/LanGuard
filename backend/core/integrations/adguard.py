@@ -12,7 +12,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock, serialized_database_write
 from ..models import (
     AdGuardUnmatchedClient,
     AppSettings,
@@ -336,7 +336,7 @@ def cleanup_adguard_activity(retention_days, provider="adguard"):
 
 
 def sync_adguard_query_log(config=None, max_entries=MAX_SYNC_ENTRIES):
-    with serialized_database_write():
+    with integration_sync_lock("adguard"):
         return _sync_adguard_query_log(config=config, max_entries=max_entries)
 
 
@@ -441,12 +441,13 @@ def _sync_adguard_query_log(config=None, max_entries=MAX_SYNC_ENTRIES):
                 break
             offset += len(entries)
 
-        _save_aggregates(aggregates, unmatched_aggregates, assignments_by_ip)
-        if newest_seen:
-            config.adguard_last_sync_at = newest_seen
-        config.adguard_last_error = ""
-        config.save(update_fields=["adguard_last_sync_at", "adguard_last_error", "updated_at"])
-        deleted = cleanup_adguard_activity(config.adguard_retention_days)
+        with serialized_database_write():
+            _save_aggregates(aggregates, unmatched_aggregates, assignments_by_ip)
+            if newest_seen:
+                config.adguard_last_sync_at = newest_seen
+            config.adguard_last_error = ""
+            config.save(update_fields=["adguard_last_sync_at", "adguard_last_error", "updated_at"])
+            deleted = cleanup_adguard_activity(config.adguard_retention_days)
         return {
             "status": "ok",
             "processed": processed,
@@ -463,5 +464,6 @@ def _sync_adguard_query_log(config=None, max_entries=MAX_SYNC_ENTRIES):
         }
     except AdGuardError as exc:
         config.adguard_last_error = stored_error_message("adguard", str(exc))
-        config.save(update_fields=["adguard_last_error", "updated_at"])
+        with serialized_database_write():
+            config.save(update_fields=["adguard_last_error", "updated_at"])
         raise

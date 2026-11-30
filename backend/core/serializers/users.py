@@ -1,4 +1,6 @@
 from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from ..access_control import (
@@ -18,6 +20,13 @@ def capitalize_name(value):
     )
 
 
+def check_password_strength(password, user):
+    try:
+        validate_password(password, user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError({"password": list(exc.messages)}) from exc
+
+
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
     password_confirm = serializers.CharField(write_only=True)
@@ -25,6 +34,12 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("username", "password", "password_confirm")
+
+    def validate(self, attrs):
+        check_password_strength(
+            attrs["password"], User(username=attrs.get("username", ""))
+        )
+        return attrs
 
     def create(self, validated_data):
         password = validated_data.pop("password")
@@ -94,6 +109,16 @@ class UserManagementSerializer(serializers.ModelSerializer):
         if password and password != password_confirm:
             raise serializers.ValidationError(
                 {"password_confirm": "Passwords do not match."}
+            )
+        if password:
+            check_password_strength(
+                password,
+                self.instance
+                or User(
+                    username=attrs.get("username", ""),
+                    first_name=attrs.get("first_name", ""),
+                    last_name=attrs.get("last_name", ""),
+                ),
             )
         return attrs
 

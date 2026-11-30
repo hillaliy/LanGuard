@@ -1009,7 +1009,7 @@ class AppSettings(models.Model):
             "scan_ranges": [settings.IP_RANGE],
             "scan_range_labels": {settings.IP_RANGE: "Primary network"},
             "scan_interval": settings.INTERVAL,
-            "time_zone": settings.TIME_ZONE,
+            "time_zone": settings.DEFAULT_APP_TIME_ZONE,
             "version_check_interval": settings.VERSION_CHECK_INTERVAL,
             "notifications_enabled": settings.NOTIFICATIONS_ENABLED,
             "discord_enabled": settings.NOTIFICATIONS_ENABLED,

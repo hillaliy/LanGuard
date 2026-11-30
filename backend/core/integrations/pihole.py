@@ -8,7 +8,7 @@ import requests
 from django.conf import settings
 from django.utils import timezone
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock, serialized_database_write
 from .adguard import (
     ActivityAggregate,
     UnmatchedClientAggregate,
@@ -191,6 +191,14 @@ def _sync_dhcp_leases(leases, observed_at, *, create_devices=False):
             invalid += 1
             continue
         hostname = validated_hostname(lease.get("name"), mac)
+        current = Device.objects.filter(mac=mac).first()
+        if current and current.ip != ip and (
+            current.lastseen > observed_at
+            or current.ip_assignments.filter(valid_from__gt=observed_at).exists()
+        ):
+            # Another source saw a newer address after these leases were requested.
+            skipped += 1
+            continue
         competing = list(
             Device.objects.filter(ip=ip, archived=False, lastseen__gte=conflict_cutoff)
             .exclude(mac=mac)
@@ -288,7 +296,7 @@ def test_pihole_connection(base_url, password="", *, dhcp_enabled=True):
 
 
 def sync_pihole(config=None, max_entries=MAX_SYNC_ENTRIES):
-    with serialized_database_write():
+    with integration_sync_lock("pihole"):
         return _sync_pihole(config=config, max_entries=max_entries)
 
 
@@ -326,11 +334,12 @@ def _sync_pihole(config=None, max_entries=MAX_SYNC_ENTRIES):
             leases = lease_payload.get("leases") if isinstance(lease_payload, dict) else None
             if not isinstance(leases, list):
                 raise PiHoleError("Pi-hole returned an unreadable DHCP lease response.")
-            dhcp_result = _sync_dhcp_leases(
-                leases,
-                observed_at,
-                create_devices=config.pihole_dhcp_create_devices,
-            )
+            with serialized_database_write():
+                dhcp_result = _sync_dhcp_leases(
+                    leases,
+                    observed_at,
+                    create_devices=config.pihole_dhcp_create_devices,
+                )
             assignments_by_ip = ip_assignment_index()
 
         while processed < max_entries:
@@ -403,28 +412,29 @@ def _sync_pihole(config=None, max_entries=MAX_SYNC_ENTRIES):
                 break
             next_cursor = next_value
 
-        _save_aggregates(
-            aggregates,
-            unmatched_aggregates,
-            assignments_by_ip,
-            provider="pihole",
-        )
-        if newest_time:
-            config.pihole_last_sync_at = newest_time
-            config.pihole_last_query_id = newest_id
-        config.pihole_last_error = ""
-        config.save(
-            update_fields=[
-                "pihole_last_sync_at",
-                "pihole_last_query_id",
-                "pihole_last_error",
-                "updated_at",
-            ]
-        )
-        deleted = cleanup_adguard_activity(
-            config.pihole_retention_days,
-            provider="pihole",
-        )
+        with serialized_database_write():
+            _save_aggregates(
+                aggregates,
+                unmatched_aggregates,
+                assignments_by_ip,
+                provider="pihole",
+            )
+            if newest_time:
+                config.pihole_last_sync_at = newest_time
+                config.pihole_last_query_id = newest_id
+            config.pihole_last_error = ""
+            config.save(
+                update_fields=[
+                    "pihole_last_sync_at",
+                    "pihole_last_query_id",
+                    "pihole_last_error",
+                    "updated_at",
+                ]
+            )
+            deleted = cleanup_adguard_activity(
+                config.pihole_retention_days,
+                provider="pihole",
+            )
         return {
             "status": "ok",
             "processed": processed,
@@ -440,7 +450,8 @@ def _sync_pihole(config=None, max_entries=MAX_SYNC_ENTRIES):
         }
     except PiHoleError as exc:
         config.pihole_last_error = stored_error_message("pihole", str(exc))
-        config.save(update_fields=["pihole_last_error", "updated_at"])
+        with serialized_database_write():
+            config.save(update_fields=["pihole_last_error", "updated_at"])
         raise
     finally:
         client.close()

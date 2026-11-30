@@ -33,7 +33,13 @@ Routing to a subnet can make IP services reachable, but it does not provide the 
 
 ## Regional settings
 
-Set the display timezone and date preferences from Settings. Stored timestamps remain suitable for comparisons while the interface formats them for the selected timezone.
+Set the display timezone and date preferences from Settings. LanGuard stores timestamps in UTC while the interface formats them for the selected timezone, and notification quiet hours follow that timezone. The `TIME_ZONE` environment variable only sets the initial selection.
+
+## Accounts and sign-in
+
+New passwords need at least eight characters and must not be common, entirely numeric, or similar to the account name. Existing passwords keep working until changed. Changing a password signs out that account's other sessions.
+
+After 10 failed sign-in attempts for a username from one client address, LanGuard rejects further attempts for 15 minutes. Adjust this with `LOGIN_MAX_FAILURES` and `LOGIN_FAILURE_WINDOW_SECONDS` on the backend service.
 
 ## Users and permissions
 
@@ -55,7 +61,7 @@ Device archiving is different from cleanup: an archived device leaves active vie
 
 | Variable | Purpose | Typical value |
 | --- | --- | --- |
-| `SECRET_KEY` | Signs server-side security data | A long random value shared by backend and scheduler |
+| `SECRET_KEY` | Signs server-side security data | A long random value shared by backend and scheduler. If an example value from this repository is left in place, LanGuard generates a private key in the data volume and logs a warning |
 | `ALLOWED_HOSTS` | Hosts accepted by Django | Server IP, local hostname, and `127.0.0.1` |
 | `BACKEND_LISTEN_PORT` | Backend listen port and health-check target | `8000` |
 | `BACKEND_UPSTREAM` | Frontend proxy target | `127.0.0.1:8000` |

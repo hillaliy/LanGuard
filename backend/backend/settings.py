@@ -10,6 +10,8 @@ https://docs.djangoproject.com/en/stable/ref/settings/
 
 import os
 import re
+import secrets
+import sys
 import tempfile
 from pathlib import Path
 
@@ -24,6 +26,38 @@ UNSAFE_SECRET_KEYS = {
     "change-me",
     "unsafe-dev-secret-key",
 }
+
+# Example values published in this repository. Existing installations that kept one
+# get a private key generated next to the database instead of failing to start.
+PUBLISHED_SECRET_KEYS = {
+    "change-this-to-a-long-random-secret",
+    "replace-with-the-generated-secret",
+}
+
+
+def resolve_secret_key(environment, secret_key, database_path):
+    if environment != "production" or secret_key not in PUBLISHED_SECRET_KEYS:
+        return secret_key
+
+    path = Path(database_path).parent / ".secret_key"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".secret_key-")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as file:
+                file.write(secrets.token_urlsafe(50))
+            # Linking fails if another container created the key first.
+            os.link(temporary, path)
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(temporary)
+    print(
+        "WARNING: SECRET_KEY is a published example value. "
+        f"Using the private key stored in {path}; set your own SECRET_KEY.",
+        file=sys.stderr,
+    )
+    return path.read_text(encoding="utf-8").strip()
 
 
 def env_bool(name, default=False):
@@ -100,7 +134,11 @@ VERSION_CHECK_INTERVAL = int(os.getenv("VERSION_CHECK_INTERVAL", "21600"))
 # See https://docs.djangoproject.com/en/stable/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-dev-secret-key")
+SECRET_KEY = resolve_secret_key(
+    ENVIRONMENT,
+    os.getenv("SECRET_KEY", "unsafe-dev-secret-key"),
+    os.getenv("DB_PATH", BASE_DIR / "db.sqlite3"),
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool("DEBUG", default=False)
@@ -230,6 +268,9 @@ DATABASES = {
 
 # User model and authentication
 AUTH_USER_MODEL = "auth.User"
+AUTHENTICATION_BACKENDS = ["core.login_throttle.ThrottledModelBackend"]
+LOGIN_MAX_FAILURES = int(os.getenv("LOGIN_MAX_FAILURES", "10"))
+LOGIN_FAILURE_WINDOW_SECONDS = int(os.getenv("LOGIN_FAILURE_WINDOW_SECONDS", "900"))
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.TokenAuthentication",
@@ -265,7 +306,10 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = "en-us"
 
-TIME_ZONE = os.getenv("TIME_ZONE", "UTC")
+# Timestamps are stored without a zone and read back as UTC, so the process clock
+# must stay in UTC. The environment value only seeds the app's display timezone.
+TIME_ZONE = "UTC"
+DEFAULT_APP_TIME_ZONE = os.getenv("TIME_ZONE", "UTC")
 
 USE_I18N = True
 

@@ -98,6 +98,11 @@ export default function useUserManagement({ opened, currentUser, onCurrentUserUp
         ? await apiRequest(`users/?id=${selectedUser.id}`, { method: 'PUT', body })
         : await apiRequest('users/', { method: 'POST', body });
       const savedUser = saved.data;
+      // Changing your own password replaces the token; store it before the next request.
+      const rotatedToken = savedUser.token ? { token: savedUser.token } : {};
+      if (savedUser.token) {
+        onCurrentUserUpdated({ ...currentUser, ...rotatedToken });
+      }
 
       await loadUsers();
       setSelectedUserId(String(savedUser.id));
@@ -107,6 +112,7 @@ export default function useUserManagement({ opened, currentUser, onCurrentUserUp
         if (savedUser.is_active) {
           onCurrentUserUpdated({
             ...currentUser,
+            ...rotatedToken,
             id: savedUser.id,
             username: savedUser.username,
             first_name: savedUser.first_name,

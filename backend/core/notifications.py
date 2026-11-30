@@ -3,7 +3,7 @@ import hmac
 import json
 import logging
 import uuid
-from datetime import time
+from datetime import UTC, time
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -160,7 +160,7 @@ def quiet_hours_active(app_config, now=None):
         app_timezone = timezone.get_current_timezone()
 
     if timezone.is_naive(now):
-        now = timezone.make_aware(now, app_timezone)
+        now = timezone.make_aware(now, UTC)
     local_now = timezone.localtime(now, app_timezone)
     local_time = local_now.time()
     start = time.fromisoformat(app_config.notification_quiet_hours_start)
@@ -221,6 +221,9 @@ def notify_event(event):
 
 def retry_failed_notifications(limit=50, max_attempts=None):
     app_config = AppSettings.load()
+    if quiet_hours_active(app_config):
+        # Failed deliveries stay queued until quiet hours end.
+        return []
 
     max_attempts = max_attempts or settings.NOTIFICATION_MAX_ATTEMPTS
     deliveries = NotificationDelivery.objects.filter(

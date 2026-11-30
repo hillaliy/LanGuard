@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 from scapy.data import ManufDA
 
+from ..database_writes import serialized_database_write
 from ..models import Device, NetworkEvent
 from .discovery import get_hostname
 from .events import create_event
@@ -25,6 +26,46 @@ from .vendor import manuf_vendor
 LOGGER = logging.getLogger(__name__)
 IP_IDENTITY_CONFLICT_WINDOW = timedelta(hours=1)
 IP_IDENTITY_CONFLICT_MARKER = " was reported by multiple MAC addresses: "
+PRESENCE_FIELDS = [
+    "ip",
+    "online",
+    "lastseen",
+    "missed_scans",
+    "status",
+    "status_source",
+    "status_reason",
+    "last_status_check",
+]
+
+
+def recent_ip_conflicts(ip, mac, scan_started_at):
+    return (
+        Device.objects.filter(ip=ip, archived=False)
+        .exclude(mac=mac)
+        .filter(lastseen__gte=scan_started_at - IP_IDENTITY_CONFLICT_WINDOW)
+    )
+
+
+def probe_discovered_device(ip, mac, scan_started_at, hostname_hints=None, dns_server=""):
+    """Collect what needs the network for one device, without writing anything."""
+    # A hostname cannot be attributed to a device while its IP is contested.
+    hostname_result = (
+        ("", "")
+        if recent_ip_conflicts(ip, mac, scan_started_at).exists()
+        else get_hostname(
+            ip=ip,
+            hostname_hints=hostname_hints,
+            include_source=True,
+            dns_server=dns_server,
+        )
+    )
+    device = Device.objects.filter(mac=mac).first() or Device()
+    open_ports = (
+        scan_open_ports(ip)
+        if should_scan_ports(device, now=scan_started_at)
+        else None
+    )
+    return hostname_result, open_ports
 
 
 def sync_discovered_device(
@@ -41,12 +82,44 @@ def sync_discovered_device(
     scan_started_at = scan_started_at or timezone.now()
     ip = element[1].psrc
     mac = element[1].hwsrc.lower()
-    conflict_cutoff = scan_started_at - IP_IDENTITY_CONFLICT_WINDOW
-    conflicting_devices = list(
-        Device.objects.filter(ip=ip, archived=False)
-        .exclude(mac=mac)
-        .filter(lastseen__gte=conflict_cutoff)
+    # Network lookups can be slow, so they finish before other writers are blocked.
+    probe = probe_discovered_device(
+        ip,
+        mac,
+        scan_started_at,
+        hostname_hints=hostname_hints,
+        dns_server=gateway_ip,
     )
+    with serialized_database_write():
+        return _save_discovered_device(
+            ip,
+            mac,
+            probe,
+            oui=oui,
+            scan_run=scan_run,
+            scan_started_at=scan_started_at,
+            gateway_ip=gateway_ip,
+            vendor_hints=vendor_hints,
+            snmp_hints=snmp_hints,
+            status_source=status_source,
+        )
+
+
+def _save_discovered_device(
+    ip,
+    mac,
+    probe,
+    *,
+    oui,
+    scan_run,
+    scan_started_at,
+    gateway_ip,
+    vendor_hints,
+    snmp_hints,
+    status_source,
+):
+    probed_hostname, open_ports = probe
+    conflicting_devices = list(recent_ip_conflicts(ip, mac, scan_started_at))
     conflict_reason = ""
     if conflicting_devices:
         conflict_macs = sorted({mac, *(device.mac for device in conflicting_devices)})
@@ -67,16 +140,7 @@ def sync_discovered_device(
     hinted_name = vendor_hint[0] if isinstance(vendor_hint, tuple) else vendor_hint
     hinted_source = vendor_hint[1] if isinstance(vendor_hint, tuple) else ""
     vendor_name = manuf_name or scapy_name or preferred_vendor(hinted_name)
-    hostname_result = (
-        ("", "")
-        if conflict_reason
-        else get_hostname(
-            ip=ip,
-            hostname_hints=hostname_hints,
-            include_source=True,
-            dns_server=gateway_ip,
-        )
-    )
+    hostname_result = ("", "") if conflict_reason else probed_hostname
     if isinstance(hostname_result, tuple):
         hostname, hostname_source = hostname_result
     else:
@@ -99,6 +163,8 @@ def sync_discovered_device(
         was_online = device.online
         was_known = device.known
         previous_ip = device.ip
+        # Another source may have observed the device while this scan was running.
+        observed_since_discovery = device.lastseen > scan_started_at
         resolved_conflict_reason = ""
         update_fields = [
             "archived",
@@ -175,6 +241,12 @@ def sync_discovered_device(
                 device.icon = "router"
                 update_fields.append("icon")
             update_fields.extend(["is_gateway", "known", "name"])
+        if observed_since_discovery:
+            device.refresh_from_db(fields=PRESENCE_FIELDS)
+            update_fields = [field for field in update_fields if field not in PRESENCE_FIELDS]
+            ip_changed = False
+        else:
+            ip_changed = previous_ip != ip
         device.save(
             update_fields=update_fields,
             ip_observed_at=scan_started_at,
@@ -194,7 +266,7 @@ def sync_discovered_device(
                 identity_conflict_detected_at=None,
             )
 
-        if previous_ip != ip:
+        if ip_changed:
             create_event(
                 NetworkEvent.EventType.IP_CHANGED,
                 device=device,
@@ -269,8 +341,7 @@ def sync_discovered_device(
             },
         )
 
-    if should_scan_ports(device, now=scan_started_at):
-        open_ports = scan_open_ports(ip)
+    if open_ports is not None and should_scan_ports(device, now=scan_started_at):
         if not device.known:
             inferred_icon = guess_device_icon(
                 hostname=device.name,
