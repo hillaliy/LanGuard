@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Excluded local databases, logs, lock files, secret keys, and nested environment files from Docker build contexts, so images built from a working directory cannot include them.
+
 ## 1.29.0 - 2026-11-30
 
 - Upgrade note: new passwords must meet strength rules, and changing a password signs out that account's other sessions. Existing passwords keep working.
