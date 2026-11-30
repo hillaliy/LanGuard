@@ -7,6 +7,7 @@ import scapy.all as scapy
 
 from ..database_writes import serialized_database_write
 from ..models import Device, NetworkEvent
+from .concurrency import concurrent_probes
 from .events import create_event
 from .ports import normalize_scan_ports, scan_open_ports, sync_device_ports
 from .ranges import validate_ip_ranges
@@ -150,16 +151,24 @@ def icmp_responds(ip):
         LOGGER.debug("ICMP confirmation failed for %s: %s", ip, exc)
         return False
 
-def probe_missing_device(device):
-    """Run the offline confirmation checks for a device, without writing anything."""
-    open_ports = None
-    if should_confirm_offline_with_ports():
+def prepare_port_confirmation(device):
+    """Return the port check that confirms whether a missing device is offline.
+
+    The database is read here, so the returned probe can run on a worker thread.
+    """
+    ip = device.ip
+    ports = offline_confirmation_ports(device) if should_confirm_offline_with_ports() else None
+
+    def probe():
+        if ports is None:
+            return None
         try:
-            open_ports = scan_open_ports(device.ip, ports=offline_confirmation_ports(device))
+            return scan_open_ports(ip, ports=ports)
         except OSError as exc:
-            LOGGER.debug("Port confirmation failed for %s: %s", device.ip, exc)
-    responds_to_icmp = False if open_ports else icmp_responds(device.ip)
-    return open_ports, responds_to_icmp
+            LOGGER.debug("Port confirmation failed for %s: %s", ip, exc)
+            return None
+
+    return probe
 
 def keep_online_if_ports_respond(device, open_ports, scan_run=None, now=None):
     if open_ports is None:
@@ -232,21 +241,37 @@ def mark_missing_devices_offline(online_macs, scan_run=None, ip_ranges=None, obs
         ipaddress.ip_network(network_range, strict=False)
         for network_range in validate_ip_ranges(ip_ranges)
     ] if ip_ranges else []
-    for device in offline_devices:
-        if networks:
-            try:
-                if not any(ipaddress.ip_address(device.ip) in network for network in networks):
-                    continue
-            except ValueError:
-                continue
-        # Confirmation checks use the network, so they run before taking the write lock.
-        probe = (
-            probe_missing_device(device)
-            if device.missed_scans + 1 >= offline_miss_limit(device)
-            else None
-        )
-        with serialized_database_write():
-            _record_missed_scan(device.pk, probe, scan_run, observed_since)
+    if networks:
+        offline_devices = [
+            device for device in offline_devices if _in_networks(device.ip, networks)
+        ]
+    due_ids = {
+        device.pk
+        for device in offline_devices
+        if device.missed_scans + 1 >= offline_miss_limit(device)
+    }
+    port_checks = [
+        prepare_port_confirmation(device)
+        for device in offline_devices
+        if device.pk in due_ids
+    ]
+    # Confirmation checks use the network, so they run before taking the write lock.
+    with concurrent_probes(port_checks) as port_results:
+        for device in offline_devices:
+            probe = None
+            if device.pk in due_ids:
+                open_ports = next(port_results)
+                # ICMP stays on this thread: it is quick, and Scapy shares global state.
+                probe = open_ports, False if open_ports else icmp_responds(device.ip)
+            with serialized_database_write():
+                _record_missed_scan(device.pk, probe, scan_run, observed_since)
+
+def _in_networks(ip, networks):
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(address in network for network in networks)
 
 def _record_missed_scan(device_id, probe, scan_run, observed_since):
     # Read again: the device may have changed since the scan listed it.

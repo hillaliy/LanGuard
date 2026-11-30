@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Shortened network scans by checking the hostnames and ports of several devices at the same time. `SCAN_PROBE_CONCURRENCY` sets how many (default `8`), and the scheduler logs how long each scan stage took.
+- Fixed transactions that read before writing failing immediately with `database is locked` when another process wrote at the same time.
+- Included frontend tests from every folder depth in `npm test`.
 - Excluded local databases, logs, lock files, secret keys, and nested environment files from Docker build contexts, so images built from a working directory cannot include them.
 
 ## 1.29.0 - 2026-11-30
