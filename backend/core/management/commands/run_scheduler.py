@@ -40,6 +40,7 @@ from core.integrations.docker_inventory import sync_enabled_docker_hosts
 
 
 LOGGER = logging.getLogger(__name__)
+SETTINGS_RETRY_SECONDS = 60
 
 
 def load_scan_schedule(ip_range_override=None, interval_override=None):
@@ -47,6 +48,18 @@ def load_scan_schedule(ip_range_override=None, interval_override=None):
     scan_ranges = ip_range_override or config.effective_scan_ranges
     interval = interval_override or config.scan_interval
     return list(scan_ranges), interval
+
+
+def read_worker_settings(name, read):
+    """Read a worker's settings; a failure must not end its thread."""
+    close_old_connections()
+    try:
+        return read(AppSettings.load())
+    except Exception:
+        LOGGER.exception("Could not load %s settings; retrying", name)
+        return None
+    finally:
+        close_old_connections()
 
 
 def save_scheduler_state(write, *args):
@@ -77,6 +90,11 @@ def wait_for_next_scheduled_scan(
                 set_next_scheduled_scan, target
             ):
                 next_scan_at = target
+        except Exception:
+            LOGGER.exception("Could not read the scan schedule; retrying")
+            if stop_event.wait(max(1, settings.SCHEDULER_SCHEDULE_POLL_SECONDS)):
+                return False
+            continue
         finally:
             close_old_connections()
 
@@ -377,13 +395,13 @@ class Command(BaseCommand):
 
         def adguard_sync_loop():
             while not stop_event.is_set():
-                close_old_connections()
-                try:
-                    config = AppSettings.load()
-                    enabled = config.adguard_enabled
-                    interval_seconds = max(config.adguard_sync_interval, 1) * 60
-                finally:
-                    close_old_connections()
+                enabled, interval_seconds = read_worker_settings(
+                    "AdGuard Home",
+                    lambda config: (
+                        config.adguard_enabled,
+                        max(config.adguard_sync_interval, 1) * 60,
+                    ),
+                ) or (False, SETTINGS_RETRY_SECONDS)
                 if enabled:
                     run_adguard_sync()
                 if stop_event.wait(interval_seconds):
@@ -391,13 +409,13 @@ class Command(BaseCommand):
 
         def pihole_sync_loop():
             while not stop_event.is_set():
-                close_old_connections()
-                try:
-                    config = AppSettings.load()
-                    enabled = config.pihole_enabled
-                    interval_seconds = max(config.pihole_sync_interval, 1) * 60
-                finally:
-                    close_old_connections()
+                enabled, interval_seconds = read_worker_settings(
+                    "Pi-hole",
+                    lambda config: (
+                        config.pihole_enabled,
+                        max(config.pihole_sync_interval, 1) * 60,
+                    ),
+                ) or (False, SETTINGS_RETRY_SECONDS)
                 if enabled:
                     run_pihole_sync()
                 if stop_event.wait(interval_seconds):
@@ -405,13 +423,13 @@ class Command(BaseCommand):
 
         def technitium_sync_loop():
             while not stop_event.is_set():
-                close_old_connections()
-                try:
-                    config = AppSettings.load()
-                    enabled = config.technitium_enabled
-                    interval_seconds = max(config.technitium_sync_interval, 1) * 60
-                finally:
-                    close_old_connections()
+                enabled, interval_seconds = read_worker_settings(
+                    "Technitium",
+                    lambda config: (
+                        config.technitium_enabled,
+                        max(config.technitium_sync_interval, 1) * 60,
+                    ),
+                ) or (False, SETTINGS_RETRY_SECONDS)
                 if enabled:
                     run_technitium_sync()
                 if stop_event.wait(interval_seconds):
@@ -420,14 +438,10 @@ class Command(BaseCommand):
         def version_update_loop():
             while not stop_event.is_set():
                 run_version_update_check()
-                close_old_connections()
-                try:
-                    interval_seconds = max(
-                        AppSettings.load().version_check_interval,
-                        300,
-                    )
-                finally:
-                    close_old_connections()
+                interval_seconds = read_worker_settings(
+                    "version check",
+                    lambda config: max(config.version_check_interval, 300),
+                ) or SETTINGS_RETRY_SECONDS
                 if stop_event.wait(interval_seconds):
                     break
 
@@ -456,6 +470,8 @@ class Command(BaseCommand):
                 recovered = recover_interrupted_detailed_port_scans()
                 if recovered:
                     LOGGER.warning("Marked %s interrupted detailed port scans as failed", recovered)
+            except Exception:
+                LOGGER.exception("Could not recover interrupted detailed port scans")
             finally:
                 close_old_connections()
             while not stop_event.is_set():

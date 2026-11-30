@@ -489,6 +489,7 @@ def device(request):
                 status=status.HTTP_200_OK,
             )
 
+        id_ = parse_int_param(request.query_params, "id", default=0, minimum=1)
         device_item = get_object_or_404(
             Device.objects.select_related("merged_into").prefetch_related(
                 "ports",
@@ -519,6 +520,7 @@ def device(request):
             {"status": "Error", "info": "Id is missing"},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    id_ = parse_int_param(request.query_params, "id", default=0, minimum=1)
     device_item = get_object_or_404(Device.objects.select_related("merged_into"), pk=id_)
     device_item = primary_device(device_item)
 
@@ -844,6 +846,7 @@ def device_web_interface(request):
     id_ = request.query_params.get("id")
     if not id_:
         raise ValidationError({"id": "Device id is required."})
+    id_ = parse_int_param(request.query_params, "id", default=0, minimum=1)
     target = get_object_or_404(
         Device.objects.select_related("merged_into").prefetch_related(
             "ports",

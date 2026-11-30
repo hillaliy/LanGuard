@@ -10,7 +10,7 @@ import requests
 from django.db import transaction
 from django.utils import timezone
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock, serialized_database_write
 from ..datetime_utils import utc_isoformat
 from ..models import AppSettings, Device
 from .client_identity import apply_client_observations
@@ -198,7 +198,8 @@ def _source(config):
 
 
 def sync_asuswrt(*, manual=False):
-    with serialized_database_write():
+    # The router allows one session at a time, so logins stay serialized.
+    with integration_sync_lock("asuswrt"):
         config = AppSettings.load()
         if not config.asuswrt_enabled:
             return {"status": "disabled"}
@@ -208,7 +209,7 @@ def sync_asuswrt(*, manual=False):
         try:
             observed_at = timezone.now()
             clients, summary = inspect_asuswrt(*source[:4])
-            with transaction.atomic():
+            with serialized_database_write(), transaction.atomic():
                 config.refresh_from_db()
                 if not config.asuswrt_enabled:
                     return {"status": "disabled"}
@@ -242,9 +243,10 @@ def sync_asuswrt(*, manual=False):
             return summary
         except AsuswrtError as exc:
             # Do not retain credentials, tokens, or raw router responses in diagnostics.
-            config.refresh_from_db()
-            if source == _source(config):
-                config.asuswrt_last_error = str(exc)
-                config.asuswrt_auth_failed = isinstance(exc, AsuswrtAuthError)
-                config.save(update_fields=["asuswrt_last_error", "asuswrt_auth_failed", "updated_at"])
+            with serialized_database_write():
+                config.refresh_from_db()
+                if source == _source(config):
+                    config.asuswrt_last_error = str(exc)
+                    config.asuswrt_auth_failed = isinstance(exc, AsuswrtAuthError)
+                    config.save(update_fields=["asuswrt_last_error", "asuswrt_auth_failed", "updated_at"])
             raise

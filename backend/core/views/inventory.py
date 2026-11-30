@@ -217,13 +217,49 @@ def inventory_mac_is_locally_administered(mac):
 
 
 def should_remove_import_ip_duplicate(device):
-    if device.is_gateway:
+    if device.is_gateway or device.merged_into_id or device.merged_interfaces.exists():
         return False
     if not device.known:
         return True
-    if inventory_mac_is_locally_administered(device.mac):
-        return True
-    return device.status != Device.Status.ONLINE or not device.online
+    # A known device with a fixed hardware address may simply be switched off.
+    # A randomized address that is no longer online is treated as a stale record.
+    return inventory_mac_is_locally_administered(device.mac) and (
+        device.status != Device.Status.ONLINE or not device.online
+    )
+
+
+def has_import_value(item, *keys):
+    return any(item.get(key) not in (None, "") for key in keys)
+
+
+def has_import_key(item, *keys):
+    return any(key in item for key in keys)
+
+
+def imported_update_fields(item):
+    """Fields an import record actually supplies; others keep their saved values."""
+    fields = {"ip"}
+    if has_import_value(item, "name"):
+        fields.add("name")
+    if has_import_key(item, "vendor"):
+        fields.update({"vendor", "vendor_source"})
+    if has_import_key(item, "hostname", "hostName"):
+        fields.update({"hostname", "hostname_source"})
+    if import_inventory_icon(item.get("icon") or item.get("iconName"), ""):
+        fields.add("icon")
+    if has_import_key(item, "secondary_icon", "secondaryIcon", "secondaryIconName"):
+        fields.add("secondary_icon")
+    if has_import_value(item, "known", "isKnown") or parse_inventory_bool(
+        item.get("is_visitor", item.get("isVisitor", False))
+    ):
+        fields.add("known")
+    if has_import_value(item, "is_gateway", "isGateway"):
+        fields.add("is_gateway")
+    if str(item.get("status") or "").strip().lower() in Device.Status.values:
+        fields.update({"online", "status"})
+    if has_import_value(item, "last_seen", "lastSeen"):
+        fields.add("lastseen")
+    return fields
 
 
 def parse_inventory_bool(value, default=False):
@@ -325,25 +361,29 @@ def watchyourlan_devices_from_payload(payload):
         ip = host.get("IP")
         mac = host.get("Mac")
         vendor = host.get("Hw")
-        known = host.get("Known", 0)
-        online = parse_inventory_bool(host.get("Now", 0))
+        known = host.get("Known")
+        online = parse_inventory_bool(host.get("Now"))
         last_seen = host.get("Date")
 
-        devices.append(
-            {
-                "name": name or hostname or "Device",
-                "hostname": hostname or "",
-                "hostname_source": Device.IdentitySource.IMPORTED if hostname else "",
-                "ip": ip,
-                "mac": mac,
-                "vendor": vendor or "",
-                "vendor_source": Device.IdentitySource.IMPORTED if vendor else "",
-                "known": parse_inventory_bool(known),
-                "status": Device.Status.ONLINE if online else Device.Status.OFFLINE,
-                "first_seen": last_seen,
-                "last_seen": last_seen,
-            }
-        )
+        device = {
+            "ip": ip,
+            "mac": mac,
+            "first_seen": last_seen,
+            "last_seen": last_seen,
+        }
+        if name or hostname:
+            device["name"] = name or hostname
+        if hostname:
+            device["hostname"] = hostname
+            device["hostname_source"] = Device.IdentitySource.IMPORTED
+        if vendor:
+            device["vendor"] = vendor
+            device["vendor_source"] = Device.IdentitySource.IMPORTED
+        if "Known" in host:
+            device["known"] = parse_inventory_bool(known)
+        if "Now" in host:
+            device["status"] = Device.Status.ONLINE if online else Device.Status.OFFLINE
+        devices.append(device)
 
     return {
         "format": INVENTORY_FORMAT,
@@ -448,30 +488,31 @@ def netalertx_devices_from_csv(payload):
         is_new = row.get("devisnew")
 
         device = {
-            "name": row.get("devname") or hostname or "Device",
-            "hostname": hostname,
-            "hostname_source": Device.IdentitySource.IMPORTED if hostname else "",
             "ip": row.get("devlastip") or row.get("devip"),
             "mac": row.get("devmac"),
-            "vendor": row.get("devvendor") or "",
-            "vendor_source": (
-                Device.IdentitySource.IMPORTED if row.get("devvendor") else ""
-            ),
-            "comments": row.get("devcomments") or "",
-            "room": row.get("devlocation") or "",
-            "known": (
-                not parse_inventory_bool(is_new)
-                if is_new not in (None, "")
-                else False
-            ),
-            "status": (
-                Device.Status.ONLINE
-                if parse_inventory_bool(row.get("devpresentlastscan"))
-                else Device.Status.OFFLINE
-            ),
             "first_seen": row.get("devfirstconnection"),
             "last_seen": row.get("devlastconnection"),
         }
+        if row.get("devname") or hostname:
+            device["name"] = row.get("devname") or hostname
+        if hostname:
+            device["hostname"] = hostname
+            device["hostname_source"] = Device.IdentitySource.IMPORTED
+        if row.get("devvendor"):
+            device["vendor"] = row["devvendor"]
+            device["vendor_source"] = Device.IdentitySource.IMPORTED
+        if row.get("devcomments"):
+            device["comments"] = row["devcomments"]
+        if row.get("devlocation"):
+            device["room"] = row["devlocation"]
+        if is_new not in (None, ""):
+            device["known"] = not parse_inventory_bool(is_new)
+        if row.get("devpresentlastscan") not in (None, ""):
+            device["status"] = (
+                Device.Status.ONLINE
+                if parse_inventory_bool(row["devpresentlastscan"])
+                else Device.Status.OFFLINE
+            )
         if role:
             device["role"] = role
         if normalized_type == "gateway":
@@ -715,59 +756,22 @@ def import_inventory_devices(payload):
             )
             was_created = True
         if not was_created:
+            supplied = imported_update_fields(item)
+            conditional = {
+                "name", "vendor", "vendor_source", "hostname", "hostname_source", "icon",
+                "secondary_icon", "known", "is_gateway", "online", "status", "lastseen",
+            }
+            for field in conditional - supplied:
+                defaults.pop(field, None)
+            # Only an explicit visitor flag or an explicit "not known" changes visitor state.
+            if not is_visitor_present and "known" not in supplied:
+                defaults.pop("is_visitor", None)
             for field, value in defaults.items():
                 setattr(device, field, value)
             if first_seen < device.firstseen:
                 device.firstseen = first_seen
             device.save(
-                update_fields=[
-                    "name",
-                    "ip",
-                    "vendor",
-                    "vendor_source",
-                    "icon",
-                    "secondary_icon",
-                    "hostname",
-                    "hostname_source",
-                    *(['role'] if role is not None else []),
-                    *(['room'] if room is not None else []),
-                    *(["comments"] if comments_present else []),
-                    *(["external_url"] if external_url_present else []),
-                    *(
-                        ["external_url_follow_device_ip"]
-                        if external_url_follow_device_ip_present
-                        else []
-                    ),
-                    *(["homebox_item_id"] if homebox_present else []),
-                    *(["archived"] if "archived" in defaults else []),
-                    "known",
-                    *(["is_visitor"] if "is_visitor" in defaults else []),
-                    "is_gateway",
-                    "online",
-                    "status",
-                    *(
-                        ["online_notification_preference"]
-                        if online_notification_preference_present
-                        else []
-                    ),
-                    *(
-                        ["offline_notification_preference"]
-                        if offline_notification_preference_present
-                        else []
-                    ),
-                    *(
-                        ["presence_expectation"]
-                        if presence_expectation_present
-                        else []
-                    ),
-                    *(
-                        ["offline_attention_after_days"]
-                        if offline_attention_after_days_present
-                        else []
-                    ),
-                    "firstseen",
-                    "lastseen",
-                ],
+                update_fields=[*defaults, "firstseen"],
                 ip_observed_at=now,
                 close_competing_ip_assignments=not retained_ip_duplicate,
             )

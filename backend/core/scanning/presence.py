@@ -5,6 +5,7 @@ from django.conf import settings
 from django.utils import timezone
 import scapy.all as scapy
 
+from ..database_writes import serialized_database_write
 from ..models import Device, NetworkEvent
 from .events import create_event
 from .ports import normalize_scan_ports, scan_open_ports, sync_device_ports
@@ -149,17 +150,22 @@ def icmp_responds(ip):
         LOGGER.debug("ICMP confirmation failed for %s: %s", ip, exc)
         return False
 
-def keep_online_if_ports_respond(device, scan_run=None, now=None):
-    if not should_confirm_offline_with_ports():
+def probe_missing_device(device):
+    """Run the offline confirmation checks for a device, without writing anything."""
+    open_ports = None
+    if should_confirm_offline_with_ports():
+        try:
+            open_ports = scan_open_ports(device.ip, ports=offline_confirmation_ports(device))
+        except OSError as exc:
+            LOGGER.debug("Port confirmation failed for %s: %s", device.ip, exc)
+    responds_to_icmp = False if open_ports else icmp_responds(device.ip)
+    return open_ports, responds_to_icmp
+
+def keep_online_if_ports_respond(device, open_ports, scan_run=None, now=None):
+    if open_ports is None:
         return False
 
     now = now or timezone.now()
-    try:
-        open_ports = scan_open_ports(device.ip, ports=offline_confirmation_ports(device))
-    except OSError as exc:
-        LOGGER.debug("Port confirmation failed for %s: %s", device.ip, exc)
-        return False
-
     device.last_port_scan = now
     if not open_ports:
         device.save(update_fields=["last_port_scan"])
@@ -191,11 +197,11 @@ def keep_online_if_ports_respond(device, scan_run=None, now=None):
     sync_device_ports(device, open_ports, scan_run=scan_run)
     return True
 
-def keep_online_if_icmp_responds(device, now=None):
-    now = now or timezone.now()
-    if not icmp_responds(device.ip):
+def keep_online_if_icmp_responds(device, responds, now=None):
+    if not responds:
         return False
 
+    now = now or timezone.now()
     device.online = True
     device.missed_scans = 0
     device.lastseen = now
@@ -218,8 +224,10 @@ def keep_online_if_icmp_responds(device, now=None):
     )
     return True
 
-def mark_missing_devices_offline(online_macs, scan_run=None, ip_ranges=None):
-    offline_devices = Device.objects.exclude(mac__in=online_macs).filter(online=True, archived=False)
+def mark_missing_devices_offline(online_macs, scan_run=None, ip_ranges=None, observed_since=None):
+    offline_devices = list(
+        Device.objects.exclude(mac__in=online_macs).filter(online=True, archived=False)
+    )
     networks = [
         ipaddress.ip_network(network_range, strict=False)
         for network_range in validate_ip_ranges(ip_ranges)
@@ -231,50 +239,44 @@ def mark_missing_devices_offline(online_macs, scan_run=None, ip_ranges=None):
                     continue
             except ValueError:
                 continue
-        now = timezone.now()
-        device.missed_scans += 1
-        miss_limit = offline_miss_limit(device)
-        if device.missed_scans < miss_limit:
-            status_value = (
-                Device.Status.SLEEPING
-                if is_sleeping_device(device)
-                else Device.Status.RECENTLY_SEEN
-            )
-            set_device_status(
-                device,
-                status_value,
-                Device.StatusSource.RECENT,
-                f"Missed {device.missed_scans}/{miss_limit} scans; keeping device in grace period.",
-                now=now,
-            )
-            device.save(
-                update_fields=[
-                    "missed_scans",
-                    "status",
-                    "status_source",
-                    "status_reason",
-                    "last_status_check",
-                ]
-            )
-            continue
+        # Confirmation checks use the network, so they run before taking the write lock.
+        probe = (
+            probe_missing_device(device)
+            if device.missed_scans + 1 >= offline_miss_limit(device)
+            else None
+        )
+        with serialized_database_write():
+            _record_missed_scan(device.pk, probe, scan_run, observed_since)
 
-        if keep_online_if_ports_respond(device, scan_run=scan_run, now=now):
-            continue
+def _record_missed_scan(device_id, probe, scan_run, observed_since):
+    # Read again: the device may have changed since the scan listed it.
+    device = Device.objects.filter(pk=device_id, online=True, archived=False).first()
+    if not device:
+        return
+    if observed_since and any(
+        seen and seen >= observed_since
+        for seen in (device.lastseen, device.last_status_check)
+    ):
+        return
 
-        if keep_online_if_icmp_responds(device, now=now):
-            continue
-
-        device.online = False
+    now = timezone.now()
+    device.missed_scans += 1
+    miss_limit = offline_miss_limit(device)
+    if device.missed_scans < miss_limit:
+        status_value = (
+            Device.Status.SLEEPING
+            if is_sleeping_device(device)
+            else Device.Status.RECENTLY_SEEN
+        )
         set_device_status(
             device,
-            Device.Status.OFFLINE,
-            Device.StatusSource.NONE,
-            f"No discovery signal after {device.missed_scans} missed scans.",
+            status_value,
+            Device.StatusSource.RECENT,
+            f"Missed {device.missed_scans}/{miss_limit} scans; keeping device in grace period.",
             now=now,
         )
         device.save(
             update_fields=[
-                "online",
                 "missed_scans",
                 "status",
                 "status_source",
@@ -282,9 +284,38 @@ def mark_missing_devices_offline(online_macs, scan_run=None, ip_ranges=None):
                 "last_status_check",
             ]
         )
-        create_event(
-            NetworkEvent.EventType.DEVICE_OFFLINE,
-            device=device,
-            scan_run=scan_run,
-            message=f"{device.name} went offline",
-        )
+        return
+
+    if probe is None:
+        # The limit changed during the scan; confirm on the next one.
+        return
+    open_ports, responds_to_icmp = probe
+    if keep_online_if_ports_respond(device, open_ports, scan_run=scan_run, now=now):
+        return
+    if keep_online_if_icmp_responds(device, responds_to_icmp, now=now):
+        return
+
+    device.online = False
+    set_device_status(
+        device,
+        Device.Status.OFFLINE,
+        Device.StatusSource.NONE,
+        f"No discovery signal after {device.missed_scans} missed scans.",
+        now=now,
+    )
+    device.save(
+        update_fields=[
+            "online",
+            "missed_scans",
+            "status",
+            "status_source",
+            "status_reason",
+            "last_status_check",
+        ]
+    )
+    create_event(
+        NetworkEvent.EventType.DEVICE_OFFLINE,
+        device=device,
+        scan_run=scan_run,
+        message=f"{device.name} went offline",
+    )

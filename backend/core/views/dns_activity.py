@@ -6,7 +6,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from ..api import paginated_payload, parse_bool_param
+from ..api import paginated_payload, parse_bool_param, parse_int_param
 from ..datetime_utils import utc_isoformat
 from ..device_merging import group_device_ids, primary_device
 from ..models import AdGuardUnmatchedClient, AppSettings, Device, DeviceDNSActivity
@@ -75,6 +75,7 @@ def device_dns_activity(request):
     id_ = request.query_params.get("id")
     if not id_:
         raise ValidationError({"id": "Device id is required."})
+    id_ = parse_int_param(request.query_params, "id", default=0, minimum=1)
 
     target = get_object_or_404(Device.objects.select_related("merged_into"), pk=id_)
     target = primary_device(target)

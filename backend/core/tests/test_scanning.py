@@ -1,6 +1,6 @@
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -481,6 +481,7 @@ class ScanStabilityTests(TestCase):
             ["aa:bb:cc:dd:ee:10", "aa:bb:cc:dd:ee:20"],
             scan_run=scan_run,
             ip_ranges=["192.168.1.0/24"],
+            observed_since=ANY,
         )
         clear_gateways.assert_called_once_with("192.168.1.1")
         self.assertEqual(scan_run.devices_seen, 2)
@@ -532,6 +533,7 @@ class ScanStabilityTests(TestCase):
             ["aa:bb:cc:dd:ee:10", "aa:bb:cc:dd:ee:20"],
             scan_run=scan_run,
             ip_ranges=["192.168.1.0/24", "192.168.20.0/24"],
+            observed_since=ANY,
         )
 
     @override_settings(

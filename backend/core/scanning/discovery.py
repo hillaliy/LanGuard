@@ -488,10 +488,16 @@ def ssdp_metadata_from_response(response, ip):
     if not location:
         return {}
     parsed = urlparse(location)
-    if parsed.hostname and parsed.hostname != ip:
+    # A device may only describe itself; redirects could point anywhere.
+    if parsed.scheme not in {"http", "https"} or parsed.hostname != ip:
         return {}
     try:
-        result = requests.get(location, timeout=1.0, headers={"User-Agent": "LanGuard/1.0"})
+        result = requests.get(
+            location,
+            timeout=1.0,
+            headers={"User-Agent": "LanGuard/1.0"},
+            allow_redirects=False,
+        )
     except requests.RequestException as exc:
         LOGGER.debug("SSDP device description fetch failed for %s: %s", ip, exc)
         return {}

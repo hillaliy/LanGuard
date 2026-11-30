@@ -56,3 +56,6 @@ pnpm-debug.log*
 
 # Generated Docker/runtime files
 *.pid
+
+# SQLite lock files created next to the database
+*.sqlite3.*.lock

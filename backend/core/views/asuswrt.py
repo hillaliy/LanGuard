@@ -2,7 +2,7 @@ from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework import permissions, serializers, status
 from rest_framework.decorators import api_view, permission_classes
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock
 from ..integrations.asuswrt import AsuswrtError, inspect_asuswrt, normalize_asuswrt_url, sync_asuswrt
 from ..models import AppSettings
 from ..user_messages import error_response, success_response
@@ -43,7 +43,7 @@ def test_asuswrt_connection(request):
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
     try:
-        with serialized_database_write():
+        with integration_sync_lock("asuswrt"):
             _, summary = inspect_asuswrt(data["url"], data["username"], data["password"], data["verify_ssl"])
     except AsuswrtError as exc:
         return error_response("ASUSWRT connection failed", str(exc), response_status=status.HTTP_502_BAD_GATEWAY)

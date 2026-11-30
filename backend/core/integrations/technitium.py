@@ -9,7 +9,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ..database_writes import serialized_database_write
+from ..database_writes import integration_sync_lock, serialized_database_write
 from .adguard import (
     ActivityAggregate,
     UnmatchedClientAggregate,
@@ -230,6 +230,14 @@ def _sync_dhcp_leases(leases, observed_at, *, create_devices=False):
             continue
 
         hostname = validated_hostname(lease.get("hostName"), mac)
+        current = Device.objects.filter(mac=mac).first()
+        if current and current.ip != ip and (
+            current.lastseen > observed_at
+            or current.ip_assignments.filter(valid_from__gt=observed_at).exists()
+        ):
+            # Another source saw a newer address after these leases were requested.
+            skipped += 1
+            continue
         competing = list(
             Device.objects.filter(ip=ip, archived=False, lastseen__gte=conflict_cutoff)
             .exclude(mac=mac)
@@ -331,7 +339,7 @@ def test_technitium_connection(base_url, api_token, *, dhcp_enabled=False):
 
 
 def sync_technitium(config=None, max_entries=MAX_SYNC_ENTRIES):
-    with serialized_database_write():
+    with integration_sync_lock("technitium"):
         return _sync_technitium(config=config, max_entries=max_entries)
 
 
@@ -369,11 +377,12 @@ def _sync_technitium(config=None, max_entries=MAX_SYNC_ENTRIES):
             leases = lease_payload.get("leases")
             if not isinstance(leases, list):
                 raise TechnitiumError("Technitium returned an unreadable DHCP lease response.")
-            dhcp_result = _sync_dhcp_leases(
-                leases,
-                observed_at,
-                create_devices=config.technitium_dhcp_create_devices,
-            )
+            with serialized_database_write():
+                dhcp_result = _sync_dhcp_leases(
+                    leases,
+                    observed_at,
+                    create_devices=config.technitium_dhcp_create_devices,
+                )
             assignments_by_ip = ip_assignment_index()
 
         page_number = 1
@@ -464,16 +473,17 @@ def _sync_technitium(config=None, max_entries=MAX_SYNC_ENTRIES):
                 aggregate.add(seen_at, blocked, response_type, rcode, "")
             page_number += 1
 
-        _save_aggregates(
-            aggregates,
-            unmatched_aggregates,
-            assignments_by_ip,
-            provider="technitium",
-        )
-        deleted = cleanup_adguard_activity(
-            config.technitium_retention_days,
-            provider="technitium",
-        )
+        with serialized_database_write():
+            _save_aggregates(
+                aggregates,
+                unmatched_aggregates,
+                assignments_by_ip,
+                provider="technitium",
+            )
+            deleted = cleanup_adguard_activity(
+                config.technitium_retention_days,
+                provider="technitium",
+            )
         result = {
             "status": "ok",
             "processed": processed,
@@ -487,25 +497,27 @@ def _sync_technitium(config=None, max_entries=MAX_SYNC_ENTRIES):
             "query_log_app": provider["name"],
             **dhcp_result,
         }
-        if newest_time is not None:
-            config.technitium_last_query_at = newest_time
-            config.technitium_last_query_row = newest_row
-        config.technitium_last_sync_at = observed_at
-        config.technitium_last_sync_summary = result
-        config.technitium_last_error = ""
-        config.save(
-            update_fields=[
-                "technitium_last_query_at",
-                "technitium_last_query_row",
-                "technitium_last_sync_at",
-                "technitium_last_sync_summary",
-                "technitium_last_error",
-                "updated_at",
-            ]
-        )
+        with serialized_database_write():
+            if newest_time is not None:
+                config.technitium_last_query_at = newest_time
+                config.technitium_last_query_row = newest_row
+            config.technitium_last_sync_at = observed_at
+            config.technitium_last_sync_summary = result
+            config.technitium_last_error = ""
+            config.save(
+                update_fields=[
+                    "technitium_last_query_at",
+                    "technitium_last_query_row",
+                    "technitium_last_sync_at",
+                    "technitium_last_sync_summary",
+                    "technitium_last_error",
+                    "updated_at",
+                ]
+            )
         result["last_sync_at"] = config.technitium_last_sync_at
         return result
     except TechnitiumError as exc:
         config.technitium_last_error = stored_error_message("technitium", str(exc))
-        config.save(update_fields=["technitium_last_error", "updated_at"])
+        with serialized_database_write():
+            config.save(update_fields=["technitium_last_error", "updated_at"])
         raise
