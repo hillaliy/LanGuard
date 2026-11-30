@@ -2,16 +2,24 @@
 
 ## Unreleased
 
-- Fixed notification quiet hours being applied in UTC instead of the selected timezone, and retried notifications being sent during quiet hours. Timestamps are now always stored in UTC; `TIME_ZONE` only sets the initial display timezone, so older records created with a non-UTC `TIME_ZONE` may show an offset.
-- Fixed inventory imports replacing saved device details with defaults for fields missing from the file, deleting switched-off Known devices that share an IP address, and failing entirely when a merged device shared an imported address.
-- Added password strength rules for new passwords, sign-in rate limiting, and session revocation after a password change.
-- Replaced the example `SECRET_KEY` from the sample Compose file with a generated private key when it is left unchanged.
-- Restricted SSDP description requests to the replying device without following redirects, and return a validation error instead of a server error for non-numeric device IDs.
-- Kept scheduler workers running when settings cannot be read, and released the database write lock while DNS, DHCP, and router integrations wait for the network and while notifications are sent.
-- Updated CI to test with the same Python version as the published backend image.
+## 1.29.0 - 2026-11-30
+
+- Upgrade note: new passwords must meet strength rules, and changing a password signs out that account's other sessions. Existing passwords keep working.
+- Upgrade note: timestamps are now always stored in UTC and `TIME_ZONE` only sets the initial display timezone. Installations that used a non-UTC `TIME_ZONE` get UTC log timestamps, and older records may show an offset.
+- Upgrade note: if the example `SECRET_KEY` from the sample Compose file is still in place, LanGuard now generates a private key in the data volume and logs a warning, which ends existing Django admin sessions. Setting your own `SECRET_KEY` is still recommended.
 - Fixed network scans blocking other database writes for their whole duration, which made controller and OpenWrt syncs fail while a scan was running. Discovery, hostname lookups, and port and ping checks now run outside the write lock, newer observations from other sources are kept, and a busy database no longer skips the remaining controllers.
+- Released the database write lock while DNS, DHCP, and router integrations wait for the network and while notifications are sent.
 - Fixed the scheduler exiting with `database is locked` while saving its status. Status updates now write without a preceding read, and a busy database is logged without stopping scheduled scans (#327).
+- Kept scheduler workers running when settings cannot be read.
+- Fixed notification quiet hours being applied in UTC instead of the selected timezone, and retried notifications being sent during quiet hours.
+- Fixed inventory imports replacing saved device details with defaults for fields missing from the file, deleting switched-off Known devices that share an IP address, and failing entirely when a merged device shared an imported address.
+- Added password strength rules, sign-in rate limiting for the web app and Django admin, and session revocation after a password change.
+- Replaced the published example `SECRET_KEY` with a generated private key when it is left unchanged.
+- Restricted SSDP description requests to the replying device without following redirects, and returned a validation error instead of a server error for non-numeric device IDs.
+- Updated Granian from 2.8.8 to 2.8.9 (#331).
+- Updated Dagre from 3.1.3 to 3.1.4, Mantine core, hooks, and notifications from 9.8.1 to 9.8.2, Tabler icons from 3.52.0 to 3.53.0, and React Flow from 13.0.2 to 13.0.3 (#332).
 - Updated transitive frontend dependencies to resolve all `npm audit` findings, including brace-expansion, js-yaml, source-map-js, Zod, and the typescript-eslint packages.
+- Updated CI to test with the same Python version as the published backend image, and added the frontend unit tests to CI.
 
 ## 1.28.0 - 2026-11-27
 
