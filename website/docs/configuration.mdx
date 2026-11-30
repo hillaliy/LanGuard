@@ -23,6 +23,8 @@ The scheduler waits for the configured interval **after** a scan completes. A sc
 
 Settings are reloaded before each scheduler cycle. A change applies after the current scan or wait finishes and does not require a container restart.
 
+A scan checks hostnames and ports for several devices at the same time. The `SCAN_PROBE_CONCURRENCY` environment variable of the scheduler sets how many, with a default of `8`. Set it to `1` to check one device at a time. After each successful scan, the scheduler log shows how long each stage took in a `Scan timing` line.
+
 When SNMP inventory is enabled, leave the community field blank on later saves to keep the stored value. The API never returns the community string. Use a dedicated read-only community; SNMP v2c credentials are not encrypted in transit.
 
 ## Multiple networks and VLANs

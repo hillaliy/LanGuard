@@ -262,6 +262,9 @@ DATABASES = {
         "NAME": os.getenv("DB_PATH", BASE_DIR / "db.sqlite3"),
         "OPTIONS": {
             "timeout": int(os.getenv("SQLITE_TIMEOUT", "30")),
+            # A transaction that reads before writing fails at once with "database
+            # is locked" unless it takes the write lock when it starts.
+            "transaction_mode": "IMMEDIATE",
         },
     }
 }
@@ -433,6 +436,7 @@ SCAN_CONFIRM_OFFLINE_WITH_ICMP = env_bool("SCAN_CONFIRM_OFFLINE_WITH_ICMP", defa
 SCAN_ICMP_TIMEOUT = float(os.getenv("SCAN_ICMP_TIMEOUT", "0.5"))
 SCAN_ARP_TIMEOUT = float(os.getenv("SCAN_ARP_TIMEOUT", "2"))
 SCAN_ARP_RETRIES = int(os.getenv("SCAN_ARP_RETRIES", "2"))
+SCAN_PROBE_CONCURRENCY = int(os.getenv("SCAN_PROBE_CONCURRENCY", "8"))
 SCAN_OFFLINE_AFTER_MISSES = int(os.getenv("SCAN_OFFLINE_AFTER_MISSES", "3"))
 SCAN_MOBILE_OFFLINE_AFTER_MISSES = int(os.getenv("SCAN_MOBILE_OFFLINE_AFTER_MISSES", "1"))
 SCAN_SLEEPING_OFFLINE_AFTER_MISSES = int(os.getenv("SCAN_SLEEPING_OFFLINE_AFTER_MISSES", "6"))

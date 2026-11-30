@@ -434,6 +434,7 @@ class ScanStabilityTests(TestCase):
             "Detected on the local scanner interface",
         )
 
+    @patch("core.scanning.orchestration.prepare_device_probe")
     @override_settings(PORT_SCAN_ENABLED=False)
     @patch("core.scanning.orchestration.mark_missing_devices_offline")
     @patch("core.scanning.orchestration.clear_stale_gateways")
@@ -453,6 +454,7 @@ class ScanStabilityTests(TestCase):
         sync_device,
         clear_gateways,
         mark_missing,
+        prepare_probe,
     ):
         remote = self.scan_element("192.168.1.10", "aa:bb:cc:dd:ee:10")
         discover.return_value = [remote]
@@ -590,6 +592,7 @@ class ScanStabilityTests(TestCase):
                 "core.scanning.orchestration.sync_discovered_device",
                 return_value=stats,
             ) as sync_device,
+            patch("core.scanning.orchestration.prepare_device_probe") as prepare_probe,
             patch("core.scanning.orchestration.clear_stale_gateways"),
             patch("core.scanning.orchestration.mark_missing_devices_offline"),
         ):
@@ -605,7 +608,7 @@ class ScanStabilityTests(TestCase):
             concurrency=4,
         )
         self.assertEqual(
-            sync_device.call_args.kwargs["hostname_hints"]["192.168.1.10"],
+            prepare_probe.call_args.kwargs["hostname_hints"]["192.168.1.10"],
             ("office-switch", Device.IdentitySource.SNMP),
         )
         self.assertEqual(

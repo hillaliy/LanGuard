@@ -46,26 +46,30 @@ def recent_ip_conflicts(ip, mac, scan_started_at):
     )
 
 
-def probe_discovered_device(ip, mac, scan_started_at, hostname_hints=None, dns_server=""):
-    """Collect what needs the network for one device, without writing anything."""
+def prepare_device_probe(ip, mac, scan_started_at, hostname_hints=None, dns_server=""):
+    """Return the network work for one device.
+
+    The database is read here, so the returned probe can run on a worker thread.
+    """
     # A hostname cannot be attributed to a device while its IP is contested.
-    hostname_result = (
-        ("", "")
-        if recent_ip_conflicts(ip, mac, scan_started_at).exists()
-        else get_hostname(
-            ip=ip,
-            hostname_hints=hostname_hints,
-            include_source=True,
-            dns_server=dns_server,
-        )
-    )
+    ip_contested = recent_ip_conflicts(ip, mac, scan_started_at).exists()
     device = Device.objects.filter(mac=mac).first() or Device()
-    open_ports = (
-        scan_open_ports(ip)
-        if should_scan_ports(device, now=scan_started_at)
-        else None
-    )
-    return hostname_result, open_ports
+    scan_ports = should_scan_ports(device, now=scan_started_at)
+
+    def probe():
+        hostname_result = (
+            ("", "")
+            if ip_contested
+            else get_hostname(
+                ip=ip,
+                hostname_hints=hostname_hints,
+                include_source=True,
+                dns_server=dns_server,
+            )
+        )
+        return hostname_result, scan_open_ports(ip) if scan_ports else None
+
+    return probe
 
 
 def sync_discovered_device(
@@ -78,23 +82,25 @@ def sync_discovered_device(
     vendor_hints=None,
     snmp_hints=None,
     status_source=Device.StatusSource.ARP,
+    probe_result=None,
 ):
     scan_started_at = scan_started_at or timezone.now()
     ip = element[1].psrc
     mac = element[1].hwsrc.lower()
     # Network lookups can be slow, so they finish before other writers are blocked.
-    probe = probe_discovered_device(
-        ip,
-        mac,
-        scan_started_at,
-        hostname_hints=hostname_hints,
-        dns_server=gateway_ip,
-    )
+    if probe_result is None:
+        probe_result = prepare_device_probe(
+            ip,
+            mac,
+            scan_started_at,
+            hostname_hints=hostname_hints,
+            dns_server=gateway_ip,
+        )()
     with serialized_database_write():
         return _save_discovered_device(
             ip,
             mac,
-            probe,
+            probe_result,
             oui=oui,
             scan_run=scan_run,
             scan_started_at=scan_started_at,

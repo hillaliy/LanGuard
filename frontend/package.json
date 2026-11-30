@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint app",
-    "test": "node --test app/**/*.test.js"
+    "test": "node --test \"app/**/*.test.js\""
   },
   "engines": {
     "node": ">=24"

@@ -1,4 +1,5 @@
 import logging
+import time
 
 from django.conf import settings
 from django.utils import timezone
@@ -8,6 +9,7 @@ from ..database_writes import serialized_database_write
 from ..models import AppSettings, Device, ScanRun
 from ..device_merging import logical_online_device_count
 from ..user_messages import scan_error_message
+from .concurrency import concurrent_probes
 from .discovery import discover_hostname_hints, ssdp_metadata_map
 from .lifecycle import (
     ScanAlreadyRunning,
@@ -19,7 +21,7 @@ from .lifecycle import (
 from .network import discover_devices, get_default_gateway_ip, local_scanner_interface
 from .presence import clear_stale_gateways, mark_missing_devices_offline
 from .ranges import validate_ip_ranges
-from .reconciliation import sync_discovered_device
+from .reconciliation import prepare_device_probe, sync_discovered_device
 from .snmp import discover_snmp_inventory
 
 
@@ -73,6 +75,7 @@ def _execute_scan(scan_ranges, scan_range_labels, primary_range, config, scan_ru
     new_devices = 0
 
     failure_stage = "scan_setup"
+    started = time.monotonic()
     try:
         _heartbeat(scan_run)
         discovered = {}
@@ -100,6 +103,7 @@ def _execute_scan(scan_ranges, scan_range_labels, primary_range, config, scan_ru
                 )
 
         answered_list = list(discovered.values())
+        discovery_done = time.monotonic()
         scan_started_at = timezone.now()
         oui = scapy.MANUFDB
         failure_stage = "metadata_discovery"
@@ -128,28 +132,42 @@ def _execute_scan(scan_ranges, scan_range_labels, primary_range, config, scan_ru
                 if vendor:
                     vendor_hints[ip] = (vendor, Device.IdentitySource.SNMP)
 
+        metadata_done = time.monotonic()
         failure_stage = "device_sync"
-        for element in answered_list:
-            _heartbeat(scan_run)
-            stats = sync_discovered_device(
-                element,
-                oui=oui,
-                scan_run=scan_run,
-                scan_started_at=scan_started_at,
-                gateway_ip=gateway_ip,
+        probes = [
+            prepare_device_probe(
+                element[1].psrc,
+                element[1].hwsrc.lower(),
+                scan_started_at,
                 hostname_hints=hostname_hints,
-                vendor_hints=vendor_hints,
-                snmp_hints=snmp_hints,
-                status_source=(
-                    Device.StatusSource.LOCAL
-                    if element[1].hwsrc.lower() in local_scanner_macs
-                    else Device.StatusSource.ARP
-                ),
+                dns_server=gateway_ip,
             )
-            new_devices += stats["new_devices"]
-            ports_opened += stats["ports_opened"]
-            ports_closed += stats["ports_closed"]
+            for element in answered_list
+        ]
+        # Devices are probed in parallel and saved one at a time.
+        with concurrent_probes(probes) as probe_results:
+            for element, probe_result in zip(answered_list, probe_results, strict=True):
+                _heartbeat(scan_run)
+                stats = sync_discovered_device(
+                    element,
+                    oui=oui,
+                    scan_run=scan_run,
+                    scan_started_at=scan_started_at,
+                    gateway_ip=gateway_ip,
+                    vendor_hints=vendor_hints,
+                    snmp_hints=snmp_hints,
+                    status_source=(
+                        Device.StatusSource.LOCAL
+                        if element[1].hwsrc.lower() in local_scanner_macs
+                        else Device.StatusSource.ARP
+                    ),
+                    probe_result=probe_result,
+                )
+                new_devices += stats["new_devices"]
+                ports_opened += stats["ports_opened"]
+                ports_closed += stats["ports_closed"]
 
+        devices_done = time.monotonic()
         online_macs = [element[1].hwsrc.lower() for element in answered_list]
         failure_stage = "status_reconciliation"
         _heartbeat(scan_run)
@@ -163,6 +181,14 @@ def _execute_scan(scan_ranges, scan_range_labels, primary_range, config, scan_ru
             observed_since=scan_run.started_at,
         )
 
+        LOGGER.info(
+            "Scan timing: discovery %.1fs, metadata %.1fs, %d devices %.1fs, offline checks %.1fs",
+            discovery_done - started,
+            metadata_done - discovery_done,
+            len(answered_list),
+            devices_done - metadata_done,
+            time.monotonic() - devices_done,
+        )
         failure_stage = "finalization"
         with serialized_database_write():
             scan_run.status = ScanRun.Status.SUCCESS
