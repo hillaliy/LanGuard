@@ -17,6 +17,8 @@ from .client_identity import flag_competing_ip
 from .unifi import ControllerError, UniFiProvider
 from .omada import OmadaProvider
 from .routeros import RouterOSProvider
+from .opnsense import OPNsenseProvider
+from .pfsense import PfSenseProvider
 
 
 class InventoryProvider(Protocol):
@@ -26,7 +28,11 @@ class InventoryProvider(Protocol):
 
 
 PROVIDERS = {ControllerConnection.Provider.UNIFI: UniFiProvider, ControllerConnection.Provider.OMADA: OmadaProvider,
-             ControllerConnection.Provider.ROUTEROS: RouterOSProvider}
+             ControllerConnection.Provider.ROUTEROS: RouterOSProvider,
+             ControllerConnection.Provider.OPNSENSE: OPNsenseProvider,
+             ControllerConnection.Provider.PFSENSE: PfSenseProvider}
+# These authenticate with a name and a secret instead of a single key.
+USERNAME_PROVIDERS = (ControllerConnection.Provider.ROUTEROS, ControllerConnection.Provider.OPNSENSE)
 SYNC_LEASE = timedelta(minutes=2)
 LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +53,7 @@ def _source(connection):
 
 def provider_client(connection):
     credentials = (connection.url, connection.api_key, connection.verify_ssl)
-    if connection.provider == ControllerConnection.Provider.ROUTEROS:
+    if connection.provider in USERNAME_PROVIDERS:
         return PROVIDERS[connection.provider](*credentials, username=connection.username)
     if connection.provider == ControllerConnection.Provider.OMADA:
         return PROVIDERS[connection.provider](*credentials, controller_id=connection.controller_id,

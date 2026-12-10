@@ -59,6 +59,8 @@ export default function IntegrationSettings({ controller }) {
               <ControllerIntegrationSettings provider="unifi" timeZone={timeZone} onChanged={onSaved} />
               <ControllerIntegrationSettings provider="omada" timeZone={timeZone} onChanged={onSaved} />
               <ControllerIntegrationSettings provider="routeros" timeZone={timeZone} onChanged={onSaved} />
+              <ControllerIntegrationSettings provider="opnsense" timeZone={timeZone} onChanged={onSaved} />
+              <ControllerIntegrationSettings provider="pfsense" timeZone={timeZone} onChanged={onSaved} />
               <DhcpIntegrationSettings controller={controller} />
             </Stack>
           </Tabs.Panel>

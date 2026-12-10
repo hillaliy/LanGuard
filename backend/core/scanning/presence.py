@@ -85,6 +85,8 @@ def status_reason(source, detail=""):
         Device.StatusSource.UNIFI: "Reported connected by UniFi",
         Device.StatusSource.OMADA: "Reported connected by Omada",
         Device.StatusSource.ROUTEROS: "Reported reachable or associated by RouterOS",
+        Device.StatusSource.OPNSENSE: "Recently confirmed in the OPNsense ARP table",
+        Device.StatusSource.PFSENSE: "Recently confirmed in the pfSense ARP table",
         Device.StatusSource.RECENT: "Recently seen during scan grace period",
         Device.StatusSource.NONE: "No discovery signal responded",
     }
