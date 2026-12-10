@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added OPNsense and pfSense integrations that read recently confirmed ARP clients, DHCP leases, interfaces, and VLAN tags. pfSense requires the third-party REST API package (#298).
 - Shortened network scans by checking the hostnames and ports of several devices at the same time. `SCAN_PROBE_CONCURRENCY` sets how many (default `8`), and the scheduler logs how long each scan stage took.
 - Fixed transactions that read before writing failing immediately with `database is locked` when another process wrote at the same time.
 - Included frontend tests from every folder depth in `npm test`.

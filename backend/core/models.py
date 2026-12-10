@@ -108,6 +108,8 @@ class Device(models.Model):
         UNIFI = "unifi", "UniFi Network"
         OMADA = "omada", "Omada controller"
         ROUTEROS = "routeros", "RouterOS router"
+        OPNSENSE = "opnsense", "OPNsense firewall"
+        PFSENSE = "pfsense", "pfSense firewall"
 
     class Status(models.TextChoices):
         ONLINE = "online", "Online"
@@ -123,6 +125,8 @@ class Device(models.Model):
         UNIFI = "unifi", "UniFi"
         OMADA = "omada", "Omada"
         ROUTEROS = "routeros", "RouterOS"
+        OPNSENSE = "opnsense", "OPNsense"
+        PFSENSE = "pfsense", "pfSense"
         RECENT = "recent", "Recent"
         NONE = "none", "None"
 
@@ -284,6 +288,8 @@ class ControllerConnection(models.Model):
         UNIFI = "unifi", "UniFi Network"
         OMADA = "omada", "TP-Link Omada"
         ROUTEROS = "routeros", "MikroTik RouterOS"
+        OPNSENSE = "opnsense", "OPNsense"
+        PFSENSE = "pfsense", "pfSense"
 
     provider = models.CharField(max_length=32, choices=Provider.choices, unique=True)
     enabled = models.BooleanField(default=False)

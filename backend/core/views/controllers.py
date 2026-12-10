@@ -7,11 +7,13 @@ from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
 from ..database_writes import DatabaseWriteBusy, serialized_database_write
-from ..integrations.controllers import PROVIDERS, ControllerBusy, sync_connection
+from ..integrations.controllers import (
+    PROVIDERS, USERNAME_PROVIDERS, ControllerBusy, provider_client, sync_connection,
+)
 from ..integrations.unifi import ControllerError, normalize_url
 from ..integrations.omada import identifier, normalize_url as normalize_omada_url
 from ..integrations.routeros import normalize_url as normalize_routeros_url
-from ..integrations.controllers import provider_client
+from ..integrations.firewall import normalize_url as normalize_firewall_url
 from ..models import ControllerConnection
 from ..user_messages import error_response, success_response
 from ..datetime_utils import utc_isoformat
@@ -110,9 +112,59 @@ class RouterOSSettings(RouterOSCredentials):
     sync_interval = serializers.IntegerField(min_value=1, max_value=1440)
 
 
+class OPNsenseCredentials(RouterOSCredentials):
+    def validate_url(self, value):
+        try:
+            return normalize_firewall_url(value, "OPNsense") if value else ""
+        except ControllerError as exc:
+            raise serializers.ValidationError(str(exc)) from None
+
+    def validate_username(self, value):
+        if ":" in value or any(not 33 <= ord(c) <= 126 for c in value):
+            raise serializers.ValidationError("Enter a valid OPNsense API key.")
+        return value
+
+    def validate_password(self, value):
+        if any(not 33 <= ord(c) <= 126 for c in value):
+            raise serializers.ValidationError("Enter a valid OPNsense API secret.")
+        return value
+
+
+class OPNsenseSettings(OPNsenseCredentials):
+    url = serializers.CharField(max_length=2048, allow_blank=True)
+    enabled = serializers.BooleanField()
+    sync_interval = serializers.IntegerField(min_value=1, max_value=1440)
+
+
+class PfSenseCredentials(ControllerCredentials):
+    site_id = None
+
+    def validate_url(self, value):
+        try:
+            return normalize_firewall_url(value, "pfSense") if value else ""
+        except ControllerError as exc:
+            raise serializers.ValidationError(str(exc)) from None
+
+
+class PfSenseSettings(PfSenseCredentials):
+    url = serializers.CharField(max_length=2048, allow_blank=True)
+    enabled = serializers.BooleanField()
+    sync_interval = serializers.IntegerField(min_value=1, max_value=1440)
+
+
+SERIALIZERS = {
+    "unifi": (ControllerCredentials, ControllerSettings),
+    "omada": (OmadaCredentials, OmadaSettings),
+    "routeros": (RouterOSCredentials, RouterOSSettings),
+    "opnsense": (OPNsenseCredentials, OPNsenseSettings),
+    "pfsense": (PfSenseCredentials, PfSenseSettings),
+}
+# Providers that connect to one device and have no site selector.
+SITELESS_PROVIDERS = ("routeros", "opnsense", "pfsense")
+
+
 def _serializer(provider, *, settings=False):
-    return ({"omada": OmadaSettings, "routeros": RouterOSSettings}.get(provider, ControllerSettings)
-            if settings else {"omada": OmadaCredentials, "routeros": RouterOSCredentials}.get(provider, ControllerCredentials))
+    return SERIALIZERS[provider][1 if settings else 0]
 
 
 def _name(provider):
@@ -142,24 +194,27 @@ def connection_status(connection):
     }
     if connection.provider == ControllerConnection.Provider.OMADA:
         data.update(controller_id=connection.controller_id, client_id=connection.client_id)
-    if connection.provider == ControllerConnection.Provider.ROUTEROS:
+    if connection.provider in USERNAME_PROVIDERS:
         data.update(username=connection.username, configured=bool(connection.url and connection.api_key and connection.username))
+    if connection.provider == ControllerConnection.Provider.PFSENSE:
+        data.update(configured=bool(connection.url and connection.api_key))
     return data
 
 
 def _credentials(connection, data, *, required=True):
     omada = connection.provider == ControllerConnection.Provider.OMADA
-    routeros = connection.provider == ControllerConnection.Provider.ROUTEROS
-    secret_field = "password" if routeros else "client_secret" if omada else "api_key"
+    named = connection.provider in USERNAME_PROVIDERS
+    secret_field = "password" if named else "client_secret" if omada else "api_key"
     url, key = data["url"], data.get(secret_field) or ""
     if omada and required and not (data.get("controller_id") and data.get("client_id")):
         raise serializers.ValidationError({"controller_id": "Enter the controller ID and Client ID."})
-    if routeros and required and not data.get("username"):
-        raise serializers.ValidationError({"username": "Enter the RouterOS username."})
+    if named and required and not data.get("username"):
+        label = "API key" if connection.provider == ControllerConnection.Provider.OPNSENSE else "username"
+        raise serializers.ValidationError({"username": f"Enter the {_name(connection.provider)} {label}."})
     if not key and connection.api_key:
         if url != connection.url or (omada and any(
             data.get(field) != getattr(connection, field) for field in ("controller_id", "client_id")
-        )) or (routeros and data.get("username") != connection.username):
+        )) or (named and data.get("username") != connection.username):
             raise serializers.ValidationError({secret_field: "Re-enter the secret when changing controller or client identity."})
         key = connection.api_key
     if key and any(key in str(data.get(field, "")) for field in ("url", "controller_id", "client_id", "site_id", "username")):
@@ -176,7 +231,7 @@ def _busy():
 
 @extend_schema(request=PolymorphicProxySerializer(
     component_name="NetworkControllerSettings",
-    serializers=[ControllerSettings, OmadaSettings, RouterOSSettings],
+    serializers=[settings for _, settings in SERIALIZERS.values()],
     resource_type_field_name=None,
 ), responses=OpenApiTypes.OBJECT)
 @api_view(["GET", "PUT"])
@@ -197,7 +252,7 @@ def controller_connection(request, provider):
             url, key, verify_ssl = _credentials(connection, data, required=data["enabled"])
             site_id = data.get("site_id")
             site_id = str(site_id) if site_id else None
-            if data["enabled"] and not site_id and provider != "routeros":
+            if data["enabled"] and not site_id and provider not in SITELESS_PROVIDERS:
                 raise serializers.ValidationError({"site_id": "Select a controller site."})
             controller_id, client_id = data.get("controller_id", ""), data.get("client_id", "")
             username = data.get("username", "")
@@ -240,7 +295,7 @@ def _probe(request, provider, *, sites_only):
 
 @extend_schema(request=PolymorphicProxySerializer(
     component_name="NetworkControllerCredentials",
-    serializers=[ControllerCredentials, OmadaCredentials, RouterOSCredentials],
+    serializers=[credentials for credentials, _ in SERIALIZERS.values()],
     resource_type_field_name=None,
 ), responses=OpenApiTypes.OBJECT)
 @api_view(["POST"])
@@ -251,7 +306,7 @@ def controller_sites(request, provider):
 
 @extend_schema(request=PolymorphicProxySerializer(
     component_name="NetworkControllerCredentials",
-    serializers=[ControllerCredentials, OmadaCredentials, RouterOSCredentials],
+    serializers=[credentials for credentials, _ in SERIALIZERS.values()],
     resource_type_field_name=None,
 ), responses=OpenApiTypes.OBJECT)
 @api_view(["POST"])

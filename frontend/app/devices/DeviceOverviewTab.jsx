@@ -376,6 +376,8 @@ export default function DeviceOverviewTab({
           <DeviceControllerObservation provider="unifi" device={device} timeZone={timeZone} />
           <DeviceControllerObservation provider="omada" device={device} timeZone={timeZone} />
           <DeviceControllerObservation provider="routeros" device={device} timeZone={timeZone} />
+          <DeviceControllerObservation provider="opnsense" device={device} timeZone={timeZone} />
+          <DeviceControllerObservation provider="pfsense" device={device} timeZone={timeZone} />
 
           <Divider />
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">

@@ -20,6 +20,8 @@ Docker installations can connect optional services from **Settings > Integration
 | OpenWrt / LuCI | IPv4 DHCP leases, neighbor-derived host hints, and multi-radio Wi-Fi observations | Reads HTTP ubus inventory; existing device identity, IP and presence are unchanged |
 | TP-Link Omada | Connected clients, wired/Wi-Fi metadata, uplink, VLAN and signal | Reads local OpenAPI v1 with Client Credentials; preserves Known-device profiles |
 | MikroTik RouterOS | Reachable ARP and Wi-Fi clients, DHCP leases, bridge/interface and VLAN context | Reads HTTPS REST; passive lease/bridge evidence never implies Online |
+| OPNsense | Recent ARP clients, DHCP leases, interface and VLAN context | Reads the HTTPS API; leases and older ARP entries never imply Online |
+| pfSense | Recent ARP clients, DHCP leases, interface and VLAN context | Reads the third-party REST API package; leases and older ARP entries never imply Online |
 | Speedtest Tracker | Latest internet result and health on the dashboard and Network Map Internet tile | Stores settings and latest processed health state, not result history |
 | HomeBox | Search and link an existing inventory item to a device | Stores the linked item ID; does not synchronize inventory |
 | Docker inventory | Running containers, health, addresses, restarts, and published ports | Reads the local Docker engine from the scheduler |
@@ -121,6 +123,81 @@ These are last collected observations, not a live connection guarantee.
 See the official [REST API guide](https://manual.mikrotik.com/docs/developer-guides/rest-api/),
 [ARP states](https://help.mikrotik.com/docs/spaces/ROS/pages/100892687/ARP) and
 [WiFi registration table](https://help.mikrotik.com/docs/spaces/ROS/pages/224559120/WiFi).
+
+## OPNsense
+
+Open **Settings > Integrations > Network controllers > OPNsense**. The
+integration uses the HTTPS API that is built into OPNsense and supports **one
+firewall**.
+
+1. In OPNsense, create a user for LanGuard under **System > Access > Users**.
+2. Grant it these privileges:
+
+   | Privilege | Needed for |
+   | --- | --- |
+   | Diagnostics: ARP Table | Required. Client addresses and presence |
+   | Status: Interfaces | Interface names, VLAN tags and WAN detection |
+   | Services: DHCP: Kea(v4) | Kea leases |
+   | Services: Dnsmasq DNS/DHCP: Settings | Dnsmasq leases |
+   | Services: ISC DHCPv4: Leases | Leases of the ISC DHCP plugin |
+
+   Grant only the DHCP privilege that matches the server you run. OPNsense
+   privileges are not read-only: the DHCP ones also allow changing that
+   service. LanGuard only sends `GET` requests, and you can leave them out if
+   you only want ARP and interface data.
+3. Create an API key for the user. OPNsense downloads a file with a `key` and a
+   `secret`.
+4. In LanGuard, enter the firewall address, such as `https://192.168.1.1`, the
+   key and the secret. Choose **Test connection**, enable the integration and
+   choose **Save OPNsense settings**.
+
+A source that LanGuard has no permission to read is listed under **Unavailable
+sources** after a sync.
+
+## pfSense
+
+pfSense has no built-in REST API. This integration requires the third-party
+[pfSense REST API package](https://pfrest.org/), version 2, and supports **one
+firewall**.
+
+1. Install the package on pfSense and enable **API Key** authentication under
+   **System > REST API**.
+2. Create a user for LanGuard and grant it these privileges:
+
+   | Privilege | Needed for |
+   | --- | --- |
+   | `api-v2-diagnostics-arp-table-get` | Required. Client addresses and presence |
+   | `api-v2-status-dhcp-server-leases-get` | DHCP leases |
+   | `api-v2-status-interfaces-get` | Interface names and WAN detection |
+   | `api-v2-interface-vlans-get` | VLAN tags |
+
+3. Create an API key for that user.
+4. Open **Settings > Integrations > Network controllers > pfSense**, enter the
+   firewall address and the key, choose **Test connection**, enable the
+   integration and choose **Save pfSense settings**.
+
+## How firewall observations are used
+
+OPNsense and pfSense keep an ARP entry for 20 minutes after it was last
+confirmed. LanGuard treats a client as present only when its entry was
+confirmed in the last 5 minutes, which it derives from the entry's remaining
+lifetime. A firewall with a shortened ARP lifetime reports no clients as
+present.
+
+- A client with a recent ARP entry is marked Online, and is created as Unknown
+  if LanGuard has not seen it before.
+- A DHCP lease or an older ARP entry only adds observations to a device that
+  already exists.
+- A missing client is never marked Offline.
+- Entries on the WAN interface or an interface with a gateway, public
+  addresses, and the firewall's own addresses are ignored.
+- A client that reports several current addresses is skipped.
+- Known-device profiles are not changed.
+
+TLS verification is enabled by default. Disable it only on a trusted management
+network, for example with a self-signed certificate. Keys and secrets are
+write-only in API responses but are stored with the other integration secrets,
+so protect database files and backups.
 
 ## TP-Link Omada
 

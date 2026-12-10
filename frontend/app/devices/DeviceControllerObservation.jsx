@@ -3,8 +3,10 @@ import { IconAccessPoint, IconExternalLink } from '@tabler/icons-react';
 import { formatDate } from '../utils/date';
 import { DeviceField } from './DeviceDetailFields';
 
+const NAMES = { unifi: 'UniFi', omada: 'Omada', routeros: 'RouterOS', opnsense: 'OPNsense', pfsense: 'pfSense' };
+
 export default function DeviceControllerObservation({ device, timeZone, provider }) {
-  const name = provider === 'routeros' ? 'RouterOS' : provider === 'omada' ? 'Omada' : 'UniFi';
+  const name = NAMES[provider];
   const observations = device.controller_observations?.filter(item => item.provider === provider) || [];
   if (!observations.length) return null;
   return (
