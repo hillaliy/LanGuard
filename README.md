@@ -113,6 +113,7 @@ The public documentation is the source of truth for setup and operation:
 - [TP-Link Omada setup](https://hillaliy.github.io/LanGuard/docs/integrations#tp-link-omada): local OpenAPI v1 with Client Credentials, one selected site, read-only client discovery and separate connection observations.
 - [OPNsense setup](https://hillaliy.github.io/LanGuard/docs/integrations#opnsense): recent ARP clients, DHCP leases and VLAN context from the built-in HTTPS API.
 - [pfSense setup](https://hillaliy.github.io/LanGuard/docs/integrations#pfsense): the same observations through the third-party pfSense REST API package.
+- [MQTT and Home Assistant setup](https://hillaliy.github.io/LanGuard/docs/integrations#mqtt-and-home-assistant): publish the presence of Known devices, with Home Assistant discovery.
 - [MikroTik RouterOS setup](https://hillaliy.github.io/LanGuard/docs/integrations#mikrotik-routeros): read-only HTTPS REST access, DHCP and bridge context, and positive ARP/Wi-Fi observations from one RouterOS 7 router.
 - [Backup and Migration](https://hillaliy.github.io/LanGuard/docs/backup-and-migration)
 - [Troubleshooting](https://hillaliy.github.io/LanGuard/docs/troubleshooting)

@@ -27,6 +27,7 @@ from core.integrations.dhcp import sync_dhcp
 from core.integrations.asuswrt import sync_asuswrt
 from core.integrations.openwrt import sync_openwrt
 from core.integrations.controllers import sync_due_connections
+from core.integrations.mqtt import Publisher as MqttPublisher
 from core.versioning import check_for_version_update
 from core.integrations.speedtest_tracker import (
     HEALTH_CHECK_INTERVAL_SECONDS,
@@ -349,6 +350,20 @@ class Command(BaseCommand):
                 if stop_event.wait(30):
                     break
 
+        def mqtt_publish_loop():
+            publisher = MqttPublisher()
+            while not stop_event.is_set():
+                close_old_connections()
+                try:
+                    publisher.run_once()
+                except Exception:
+                    LOGGER.exception("MQTT publishing failed")
+                finally:
+                    close_old_connections()
+                if stop_event.wait(10):
+                    break
+            publisher.close()
+
         def run_speedtest_health_check():
             close_old_connections()
             try:
@@ -552,6 +567,8 @@ class Command(BaseCommand):
         asuswrt_sync_thread.start()
         threading.Thread(target=openwrt_sync_loop, daemon=True).start()
         threading.Thread(target=controller_sync_loop, daemon=True).start()
+        mqtt_thread = threading.Thread(target=mqtt_publish_loop, daemon=True)
+        mqtt_thread.start()
         version_update_thread = threading.Thread(target=version_update_loop, daemon=True)
         version_update_thread.start()
         speedtest_health_thread = threading.Thread(
@@ -633,6 +650,8 @@ class Command(BaseCommand):
                 schedule_anchor = timezone.now()
         finally:
             stop_event.set()
+            # Lets MQTT announce that LanGuard is offline.
+            mqtt_thread.join(timeout=10)
             heartbeat_thread.join(
                 timeout=max(1, settings.SCHEDULER_HEARTBEAT_INTERVAL_SECONDS) + 1
             )
