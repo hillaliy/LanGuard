@@ -22,6 +22,7 @@ Docker installations can connect optional services from **Settings > Integration
 | MikroTik RouterOS | Reachable ARP and Wi-Fi clients, DHCP leases, bridge/interface and VLAN context | Reads HTTPS REST; passive lease/bridge evidence never implies Online |
 | OPNsense | Recent ARP clients, DHCP leases, interface and VLAN context | Reads the HTTPS API; leases and older ARP entries never imply Online |
 | pfSense | Recent ARP clients, DHCP leases, interface and VLAN context | Reads the third-party REST API package; leases and older ARP entries never imply Online |
+| MQTT and Home Assistant | Presence of Known devices | Publishes to your broker; LanGuard stays the source of presence |
 | Speedtest Tracker | Latest internet result and health on the dashboard and Network Map Internet tile | Stores settings and latest processed health state, not result history |
 | HomeBox | Search and link an existing inventory item to a device | Stores the linked item ID; does not synchronize inventory |
 | Docker inventory | Running containers, health, addresses, restarts, and published ports | Reads the local Docker engine from the scheduler |
@@ -198,6 +199,54 @@ TLS verification is enabled by default. Disable it only on a trusted management
 network, for example with a self-signed certificate. Keys and secrets are
 write-only in API responses but are stored with the other integration secrets,
 so protect database files and backups.
+
+## MQTT and Home Assistant
+
+LanGuard can publish the presence of your Known devices to an MQTT broker.
+With Home Assistant MQTT discovery, each one appears as a `device_tracker`.
+LanGuard only publishes; MQTT messages cannot change anything in LanGuard.
+
+1. In Home Assistant, set up the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
+   with your broker.
+2. Create a broker user for LanGuard.
+3. In LanGuard, open **Settings > Integrations > Network services > MQTT and
+   Home Assistant**. Enter the broker host, port and credentials.
+4. Choose **Test connection**, enable publishing and choose **Save MQTT
+   settings**. The scheduler connects within a few seconds.
+
+To use a device for someone's presence, open **Settings > People** in Home
+Assistant and add its tracker to that person.
+
+### What is published
+
+| Topic | Content |
+| --- | --- |
+| `languard/status` | `online` or `offline`: whether LanGuard is connected |
+| `languard/devices/<id>/state` | `home` or `not_home` |
+| `languard/devices/<id>/attributes` | JSON with `status`, `last_seen`, `role` and `room`; `ip` and `mac` when enabled |
+| `homeassistant/device_tracker/languard_device_<id>/config` | Home Assistant discovery, including the device name |
+
+All messages are retained and sent with QoS 1. You can change the `languard`
+and `homeassistant` prefixes. Give each LanGuard instance on a broker its own
+topic prefix.
+
+- Only Known devices are published. Unknown, archived and deleted devices are
+  not, and a device that stops being Known is removed from the broker.
+- A device is `home` while LanGuard considers any of its interfaces online,
+  including during the grace period after missed scans.
+- LanGuard publishes changes within about 10 seconds. It publishes everything
+  again after reconnecting, when Home Assistant restarts, and when you choose
+  **Republish all**.
+- Turning publishing off removes the retained messages. If you change the
+  broker, remove the old messages from the previous broker yourself.
+
+### Privacy
+
+Anyone who can subscribe to these topics can see device names, rooms and who is
+at home. Use a broker on your own network with authentication, restrict its
+topics, and use TLS where the broker supports it. IP and MAC addresses are left
+out unless you enable **Include IP and MAC addresses**. The broker password is
+write-only in API responses but is stored with the other integration secrets.
 
 ## TP-Link Omada
 

@@ -3,6 +3,7 @@ import { IconRouter, IconServer, IconWorldSearch } from '@tabler/icons-react';
 import AdGuardIntegrationSettings from './AdGuardIntegrationSettings';
 import DockerIntegrationSettings from './DockerIntegrationSettings';
 import HomeBoxIntegrationSettings from './HomeBoxIntegrationSettings';
+import MqttIntegrationSettings from './MqttIntegrationSettings';
 import PiHoleIntegrationSettings from './PiHoleIntegrationSettings';
 import SpeedtestTrackerIntegrationSettings from './SpeedtestTrackerIntegrationSettings';
 import TechnitiumIntegrationSettings from './TechnitiumIntegrationSettings';
@@ -21,7 +22,7 @@ export default function IntegrationSettings({ controller }) {
             <Title order={3}>Integrations</Title>
             <Text c="dimmed">Connect external services that extend LanGuard network visibility.</Text>
           </Box>
-          <Badge variant="light">12 available</Badge>
+          <Badge variant="light">13 available</Badge>
         </Group>
         <Tabs
           value={integrationCategory}
@@ -50,6 +51,7 @@ export default function IntegrationSettings({ controller }) {
               <TechnitiumIntegrationSettings controller={controller} />
               <SpeedtestTrackerIntegrationSettings controller={controller} />
               <HomeBoxIntegrationSettings controller={controller} />
+              <MqttIntegrationSettings timeZone={timeZone} />
             </Stack>
           </Tabs.Panel>
           <Tabs.Panel value="network-controllers" pt="lg">

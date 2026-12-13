@@ -856,6 +856,39 @@ class UserAccess(models.Model):
         return f"LanGuard access for {self.user}"
 
 
+class MqttSettings(models.Model):
+    """MQTT publishing: saved by the API, with publish state written by the scheduler."""
+
+    singleton_key = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
+    enabled = models.BooleanField(default=False)
+    host = models.CharField(max_length=253, blank=True, default="")
+    port = models.PositiveIntegerField(default=1883)
+    tls = models.BooleanField(default=False)
+    verify_ssl = models.BooleanField(default=True)
+    username = models.CharField(max_length=255, blank=True, default="")
+    password = models.CharField(max_length=255, blank=True, default="")
+    topic_prefix = models.CharField(max_length=64, default="languard")
+    discovery = models.BooleanField(default=True)
+    discovery_prefix = models.CharField(max_length=64, default="homeassistant")
+    include_addresses = models.BooleanField(default=False)
+    # Retained topics that may exist on the broker, so they can be cleared later.
+    published_topics = models.JSONField(default=list, blank=True)
+    last_publish_at = models.DateTimeField(blank=True, null=True)
+    last_error = models.CharField(max_length=255, blank=True, default="")
+    resync_requested_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        verbose_name = "MQTT settings"
+        verbose_name_plural = "MQTT settings"
+
+    def __str__(self):
+        return "MQTT settings"
+
+    @classmethod
+    def load(cls):
+        return cls.objects.get_or_create(singleton_key=1)[0]
+
+
 class AppSettings(models.Model):
     singleton_key = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
     ip_range = models.CharField(max_length=64, default="192.168.1.0/24")

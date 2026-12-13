@@ -4,6 +4,7 @@ from .views.asuswrt import sync_asuswrt_now, test_asuswrt_connection
 from .views.openwrt import sync_openwrt_now, test_openwrt_connection
 from .views.controllers import controller_connection, controller_sites, controller_sync, controller_test
 from .views.homebox import test_homebox, search_homebox
+from .views.mqtt import mqtt_republish, mqtt_settings, mqtt_test
 from .views.docker import (
     docker_device_context,
     docker_host_detail,
@@ -102,6 +103,9 @@ urlpatterns = [
         docker_device_context,
         name="docker-device-context",
     ),
+    path("integrations/mqtt/", mqtt_settings, name="mqtt-settings"),
+    path("integrations/mqtt/test/", mqtt_test, name="test-mqtt"),
+    path("integrations/mqtt/republish/", mqtt_republish, name="republish-mqtt"),
     path("integrations/homebox/test/", test_homebox, name="test-homebox"),
     path("integrations/homebox/items/", search_homebox, name="homebox-items"),
     path("health/", health_status, name="health-status"),
