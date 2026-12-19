@@ -169,7 +169,7 @@ ALLOWED_HOSTS = include_internal_hosts(CONFIGURED_ALLOWED_HOSTS)
 # Application definition
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "core.admin_config.LanGuardAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",

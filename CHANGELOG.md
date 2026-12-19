@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Redesigned Django admin to match the web app, with light and dark themes, a status overview, grouped navigation, and sectioned forms. Saved passwords and tokens are no longer shown in App settings; leave a field blank to keep its value.
 - Added MQTT publishing of Known device presence, with optional Home Assistant discovery. Addresses are left out unless enabled (#300).
 - Added OPNsense and pfSense integrations that read recently confirmed ARP clients, DHCP leases, interfaces, and VLAN tags. pfSense requires the third-party REST API package (#298).
 - Shortened network scans by checking the hostnames and ports of several devices at the same time. `SCAN_PROBE_CONCURRENCY` sets how many (default `8`), and the scheduler logs how long each scan stage took.

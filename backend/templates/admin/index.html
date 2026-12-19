@@ -1,21 +1,79 @@
 {% extends "admin/index.html" %}
 
 {% block content %}
-<div class="dashboard-modules">
-  <div class="module">
-    <h2>API Docs</h2>
-    <ul>
+{% if dashboard.cards %}
+<ul class="lg-cards">
+  {% for card in dashboard.cards %}
+  <li><a class="lg-card lg-{{ card.tone }}" href="{{ card.url }}">
+    <span class="lg-card-label">{{ card.label }}</span>
+    <strong class="lg-card-value">{{ card.value }}</strong>
+  </a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<div class="lg-panels">
+  {% if dashboard.show_scan or dashboard.scheduler or dashboard.show_integrations %}
+  <section class="lg-panel">
+    <h2>System status</h2>
+    <dl class="lg-status">
+      {% if dashboard.scheduler %}
+      <div>
+        <dt>Scheduler</dt>
+        <dd>{% if dashboard.scheduler.available %}<span class="lg-pill lg-ok">Running</span>{% else %}<span class="lg-pill lg-bad">Not running</span>{% endif %}</dd>
+      </div>
+      {% endif %}
+      {% if dashboard.show_scan %}
+      <div>
+        <dt>Last scan</dt>
+        <dd>
+          {% with scan=dashboard.last_scan %}
+          {% if scan %}
+            <a href="{% url 'admin:core_scanrun_change' scan.pk %}">{{ scan.started_at|timesince }} ago</a>
+            <span class="lg-pill lg-{% if scan.status == 'success' %}ok{% elif scan.status == 'failed' %}bad{% else %}info{% endif %}">{{ scan.get_status_display }}</span>
+          {% else %}<span class="quiet">No scans yet</span>{% endif %}
+          {% endwith %}
+        </dd>
+      </div>
+      {% endif %}
+      {% for item in dashboard.integrations %}
+      <div>
+        <dt>{{ item.name }}</dt>
+        <dd>
+          {% if item.last_success %}<span class="quiet">{{ item.last_success|timesince }} ago</span>{% endif %}
+          <span class="lg-pill lg-{{ item.tone }}">{{ item.state }}</span>
+        </dd>
+      </div>
+      {% empty %}
+        {% if dashboard.show_integrations %}<div><dt>Integrations</dt><dd class="quiet">None enabled</dd></div>{% endif %}
+      {% endfor %}
+    </dl>
+  </section>
+  {% endif %}
+
+  {% if dashboard.show_events %}
+  <section class="lg-panel">
+    <h2>Recent network events</h2>
+    <ul class="lg-events">
+      {% for event in dashboard.events %}
       <li>
-        <a href="{% url 'api-schema-swagger-ui' %}" target="_blank">Swagger UI</a>
+        <a href="{% url 'admin:core_networkevent_change' event.pk %}">{{ event.message }}</a>
+        <span class="quiet">{{ event.get_event_type_display }} · {{ event.created_at|timesince }} ago</span>
       </li>
-      <li>
-        <a href="{% url 'api-schema-redoc' %}" target="_blank">ReDoc</a>
-      </li>
-      <li>
-        <a href="{% url 'api-schema' %}" target="_blank">Download OpenAPI schema</a>
-      </li>
+      {% empty %}
+      <li class="quiet">No events yet. They appear after the first network scan.</li>
+      {% endfor %}
     </ul>
-  </div>
+  </section>
+  {% endif %}
 </div>
+
+<h2 class="lg-heading">Manage</h2>
 {{ block.super }}
+
+<p class="lg-api">API documentation:
+  <a href="{% url 'api-schema-swagger-ui' %}" target="_blank">Swagger UI</a>
+  <a href="{% url 'api-schema-redoc' %}" target="_blank">ReDoc</a>
+  <a href="{% url 'api-schema' %}" target="_blank">OpenAPI schema</a>
+</p>
 {% endblock %}

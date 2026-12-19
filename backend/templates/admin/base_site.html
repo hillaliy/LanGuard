@@ -1,0 +1,16 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="icon" type="image/svg+xml" href="{% static 'core/admin/logo.svg' %}">
+  <link rel="stylesheet" href="{% static 'core/admin/languard.css' %}">
+{% endblock %}
+
+{% block branding %}
+<div id="site-name">
+  <a href="{% url 'admin:index' %}"><img src="{% static 'core/admin/logo.svg' %}" alt="" width="34" height="34"> {{ site_header }}</a>
+  {% if has_permission %}<span class="lg-version">v{{ languard_version }}</span>{% endif %}
+</div>
+{% if user.is_anonymous %}{% include "admin/color_theme_toggle.html" %}{% endif %}
+{% endblock %}
