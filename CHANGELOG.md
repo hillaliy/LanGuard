@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.30.0 - 2026-12-19
+
 - Redesigned Django admin to match the web app, with light and dark themes, a status overview, grouped navigation, and sectioned forms. Saved passwords and tokens are no longer shown in App settings; leave a field blank to keep its value.
 - Added MQTT publishing of Known device presence, with optional Home Assistant discovery. Addresses are left out unless enabled (#300).
 - Added OPNsense and pfSense integrations that read recently confirmed ARP clients, DHCP leases, interfaces, and VLAN tags. pfSense requires the third-party REST API package (#298).
@@ -9,6 +11,9 @@
 - Fixed transactions that read before writing failing immediately with `database is locked` when another process wrote at the same time.
 - Included frontend tests from every folder depth in `npm test`.
 - Excluded local databases, logs, lock files, secret keys, and nested environment files from Docker build contexts, so images built from a working directory cannot include them.
+- Updated Django from 6.1.3 to 6.1.4 and Granian from 2.8.9 to 2.8.10 (#337).
+- Updated Mantine core, hooks, and notifications from 9.8.2 to 9.9.1, Tabler icons from 3.53.0 to 3.57.0, React Flow from 13.0.3 to 13.1.0, and Next.js and eslint-config-next from 16.4.6 to 16.5.1 (#338, #342).
+- Updated Ruff from 0.17.6 to 0.17.7 (#341).
 
 ## 1.29.0 - 2026-11-30
 
