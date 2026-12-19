@@ -1,0 +1,28 @@
+{% comment %}
+Navigation groups are not Django apps, so they have no page of their own to link to.
+The table markup is what Django's nav_sidebar.js filter expects.
+{% endcomment %}
+{% if app_list %}
+  {% for app in app_list %}
+    <div class="app-{{ app.app_label }} module">
+      <table>
+        <caption>{% if app.app_url %}<a href="{{ app.app_url }}" class="section">{{ app.name }}</a>{% else %}<span class="section">{{ app.name }}</span>{% endif %}</caption>
+        <thead class="visually-hidden">
+          <tr><th scope="col">Model name</th><th scope="col">Add link</th></tr>
+        </thead>
+        {% for model in app.models %}
+          {% with model_name=model.object_name|lower %}
+          <tr class="model-{{ model_name }}{% if model.admin_url and model.admin_url in request.path|urlencode %} current-model{% endif %}">
+            <th scope="row" id="{{ app.app_label }}-{{ model_name }}">
+              {% if model.admin_url %}<a href="{{ model.admin_url }}"{% if model.admin_url in request.path|urlencode %} aria-current="page"{% endif %}>{{ model.name }}</a>{% else %}{{ model.name }}{% endif %}
+            </th>
+            <td>{% if model.add_url %}<a href="{{ model.add_url }}" class="addlink" aria-describedby="{{ app.app_label }}-{{ model_name }}">Add</a>{% endif %}</td>
+          </tr>
+          {% endwith %}
+        {% endfor %}
+      </table>
+    </div>
+  {% endfor %}
+{% else %}
+  <p>You don’t have permission to view or edit anything.</p>
+{% endif %}
