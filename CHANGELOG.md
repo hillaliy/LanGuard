@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated Mantine core, hooks, and notifications from 9.9.1 to 9.9.2, Tabler icons from 3.57.0 to 3.62.0, Dagre from 3.1.4 to 3.1.5, and Next.js and eslint-config-next from 16.5.1 to 16.5.3 (#346, #347).
+- Updated Ruff from 0.17.7 to 0.17.8 (#345).
+
 ## 1.30.0 - 2026-12-19
 
 - Redesigned Django admin to match the web app, with light and dark themes, a status overview, grouped navigation, and sectioned forms. Saved passwords and tokens are no longer shown in App settings; leave a field blank to keep its value.
